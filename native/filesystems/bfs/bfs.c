@@ -31,11 +31,15 @@ enum { B=512, I=64, D=16, ROOT=2, MAXINO=513, MAXNAME=14,
  * stays unchanged. The reversible sequence is PREPARE, REDO, PREPARE, clean. */
 #define FOREIGN_PREPARE UINT32_C(0xfffffff1)
 #define FOREIGN_REDO    UINT32_C(0xfffffff2)
+#define EXTERNAL_PREPARE UINT32_C(0xffffffe1)
+#define EXTERNAL_REDO    UINT32_C(0xffffffe2)
+static const uint8_t external_magic[8]={'B','F','S','r','e','d','o','3'};
 enum { FOREIGN_CLEAN, PROVIDER_CLEAN, PROVIDER_PENDING, FOREIGN_PREPARING,
-       FOREIGN_PENDING, FOREIGN_OPAQUE };
+       FOREIGN_PENDING, FOREIGN_OPAQUE, EXTERNAL_PREPARING, EXTERNAL_PENDING };
 static int pending(unsigned state)
 {
-    return state==PROVIDER_PENDING || state==FOREIGN_PREPARING || state==FOREIGN_PENDING;
+    return state==PROVIDER_PENDING || state==FOREIGN_PREPARING || state==FOREIGN_PENDING ||
+           state==EXTERNAL_PREPARING || state==EXTERNAL_PENDING;
 }
 
 static const uint8_t jmagic[8]={'I','F','S','B','F','S','2',0};
@@ -209,7 +213,7 @@ static int scan(const IfsFsHostRuntimeV2 *h,const Geometry *g,Node *nodes,
     const uint32_t mb=g->total/8u+1u;
     uint8_t *map=h->allocate(h->context,mb),*entries=NULL;
     if(!map)return IFS_FS_NO_MEMORY;
-    zero(map,mb);zero(nodes,(MAXINO+1u)*sizeof *nodes);
+    zero(map,mb);zero(nodes,(g->maxino+1u)*sizeof *nodes);
     range_set(map,0,g->data,1);
     uint64_t used=0u;int rc=IFS_FS_OK;
     for(uint32_t ino=ROOT;ino<=g->maxino;++ino) {
@@ -298,13 +302,46 @@ static void encode_journal(uint8_t raw[B],const Geometry *g,const Intent *j)
     }
     put32(p+JLEN-4u,checksum(p));
 }
-static int decode_journal(const uint8_t raw[B],const Geometry *g,Intent *j,unsigned *state)
+/* During replay a locator must still be outside every live allocation and
+ * both versions of the inode named by the intent. An obsolete redo record
+ * cannot confer ownership of a block belonging to a file or the directory. */
+static int external_slot_valid(const IfsFsHostRuntimeV2 *h,const Geometry *g,
+                               const Intent *j,uint32_t slot)
 {
+    if(slot<g->data || slot>=g->total)return IFS_FS_CORRUPT;
+    for(uint32_t ino=ROOT;ino<=g->maxino;++ino) {
+        Node n;uint8_t raw[I];
+        int rc=node_read(h,g,ino,&n,raw);
+        if(rc==IFS_FS_NOT_FOUND)continue;
+        if(rc!=IFS_FS_OK)return rc;
+        if(n.first && n.first<=slot && slot<=n.last)return IFS_FS_CORRUPT;
+    }
+    const uint8_t *snapshots[2]={j->old_inode,j->new_inode};
+    for(unsigned i=0;i<2;++i) {
+        Node n;
+        int rc=decode(g,j->inode,snapshots[i],&n);
+        if(rc==IFS_FS_NOT_FOUND)continue;
+        if(rc!=IFS_FS_OK)return rc;
+        if(n.first && n.first<=slot && slot<=n.last)return IFS_FS_CORRUPT;
+    }
+    return IFS_FS_OK;
+}
+static int decode_journal(const IfsFsHostRuntimeV2 *h,const uint8_t raw[B],const Geometry *g,Intent *j,unsigned *state)
+{
+    uint8_t external[B];
     const uint8_t *p=raw+JOFF;
     const uint32_t from=get32(raw+12),to=get32(raw+16);
     const int clean=from==NONE && to==NONE;
     const int temporary=from==FOREIGN_REDO && to==NONE;
     if(from==FOREIGN_PREPARE && to==NONE){*state=FOREIGN_PREPARING;return IFS_FS_OK;}
+    if(from==EXTERNAL_PREPARE){*state=EXTERNAL_PREPARING;return IFS_FS_OK;}
+    if(from==EXTERNAL_REDO) {
+        if(to<g->data || to>=g->total)return IFS_FS_CORRUPT;
+        int rc=rd(h,(uint64_t)to*B,external,B);
+        if(rc!=IFS_FS_OK)return rc;
+        if(!eq(external,external_magic,8) || get32(external+8)!=to)return IFS_FS_CORRUPT;
+        p=external+JOFF;
+    }
     if(!eq(p,jmagic,sizeof jmagic)) {
         if(!clean)return IFS_FS_CORRUPT;
         *state=FOREIGN_CLEAN;
@@ -321,9 +358,57 @@ static int decode_journal(const uint8_t raw[B],const Geometry *g,Intent *j,unsig
         copy(j->old_dir,p+156,D);copy(j->new_dir,p+172,D);
         j->digest=get64(p+188);
         if(j->inode<=ROOT || j->inode>g->maxino)return IFS_FS_CORRUPT;
+        if(from==EXTERNAL_REDO) {
+            *state=EXTERNAL_PENDING;
+            return external_slot_valid(h,g,j,to);
+        }
     }
     return IFS_FS_OK;
 }
+static int native_word(const IfsFsHostRuntimeV2 *h,uint32_t at,uint32_t v)
+{
+    uint8_t raw[4];put32(raw,v);
+    return durable(h,at,raw,sizeof raw);
+}
+
+/* No permanently reserved block is necessary. Copy-on-write can stage a
+ * new extent before its inode is visible, so exclude that extent as well
+ * as the bitmap of currently allocated blocks. Only write the locator after
+ * reading the complete redo record back from an unowned block. */
+static int external_journal(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Intent *j)
+{
+    uint32_t slot=NONE;
+    if(j) {
+        Node *nodes=h->allocate(h->context,(g->maxino+1u)*sizeof *nodes);
+        uint8_t *map=NULL,record[B]={0},witness[B];
+        uint64_t free_count;
+        if(!nodes)return IFS_FS_NO_MEMORY;
+        int rc=scan(h,g,nodes,&map,&free_count);
+        h->release(h->context,nodes);
+        if(rc!=IFS_FS_OK)return rc;
+        Node n;
+        rc=decode(g,j->inode,j->new_inode,&n);
+        if(rc==IFS_FS_OK && n.first)range_set(map,n.first,blocks(&n),1);
+        if(rc==IFS_FS_OK || rc==IFS_FS_NOT_FOUND)slot=find_run(g,map,g->data,1);
+        h->release(h->context,map);
+        if(rc!=IFS_FS_OK && rc!=IFS_FS_NOT_FOUND)return rc;
+        if(!slot)return IFS_FS_NO_SPACE;
+        encode_journal(record,g,j);
+        copy(record,external_magic,8);put32(record+8,slot);
+        rc=durable(h,(uint64_t)slot*B,record,B);
+        if(rc==IFS_FS_OK)rc=rd(h,(uint64_t)slot*B,witness,B);
+        if(rc!=IFS_FS_OK)return rc;
+        if(!eq(record,witness,B))return IFS_FS_IO_ERROR;
+        if(cancelled(h))return IFS_FS_BUSY;
+    }
+    /* PREPARE ignores the locator, even if that write tears. REDO is
+     * published with a single changed byte only after the locator is durable. */
+    int rc=native_word(h,12,EXTERNAL_PREPARE);
+    if(rc==IFS_FS_OK)rc=native_word(h,16,slot);
+    if(rc==IFS_FS_OK)rc=native_word(h,12,j?EXTERNAL_REDO:NONE);
+    return rc;
+}
+
 static int write_journal(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Intent *j)
 {
     uint8_t raw[B];Geometry current;
@@ -331,8 +416,11 @@ static int write_journal(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Int
     if(current.data!=g->data || current.total!=g->total || current.maxino!=g->maxino)
         return IFS_FS_CORRUPT;
     Intent prior;unsigned state;
-    rc=decode_journal(raw,g,&prior,&state);if(rc!=IFS_FS_OK)return rc;
-    if(state==FOREIGN_OPAQUE)return IFS_FS_UNSUPPORTED;
+    rc=decode_journal(h,raw,g,&prior,&state);if(rc!=IFS_FS_OK)return rc;
+    if(state==FOREIGN_OPAQUE || state==EXTERNAL_PREPARING || state==EXTERNAL_PENDING) {
+        if(j && state!=FOREIGN_OPAQUE)return IFS_FS_CORRUPT;
+        return external_journal(h,g,j);
+    }
     if(state==PROVIDER_CLEAN || state==PROVIDER_PENDING) {
         encode_journal(raw,g,j);
         return durable(h,0,raw,B);
@@ -445,7 +533,14 @@ static int commit(Intent *j)
     unsigned clean=s.journal;
     s.journal=PROVIDER_PENDING;
     rc=write_journal(&s.h,&s.g,j);
-    if(rc==IFS_FS_OK)rc=replay(&s.h,&s.g,j);
+    if(rc!=IFS_FS_OK) {
+        uint8_t raw[B];Geometry g;Intent observed;unsigned state;
+        if(geometry(&s.h,raw,&g)==IFS_FS_OK &&
+           decode_journal(&s.h,raw,&g,&observed,&state)==IFS_FS_OK && !pending(state))
+            s.journal=state;
+        return rc;
+    }
+    rc=replay(&s.h,&s.g,j);
     if(rc==IFS_FS_OK)rc=refresh();
     if(rc==IFS_FS_OK)s.journal=clean;
     return rc;
@@ -456,7 +551,7 @@ static int probe_impl(const IfsFsHostRuntimeV2 *h,uint32_t *variant)
     *variant=0;
     uint8_t raw[B];Geometry g;Intent j;unsigned state;
     int rc=geometry(h,raw,&g);
-    if(rc==IFS_FS_OK)rc=decode_journal(raw,&g,&j,&state);
+    if(rc==IFS_FS_OK)rc=decode_journal(h,raw,&g,&j,&state);
     if(rc==IFS_FS_OK)*variant=1u;
     return rc;
 }
@@ -467,14 +562,16 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
     if(s.token || s.generation==UINTPTR_MAX)return IFS_FS_BUSY;
     uint8_t raw[B];Geometry g;Intent j;unsigned state;
     int rc=geometry(h,raw,&g);if(rc!=IFS_FS_OK)return rc;
-    rc=decode_journal(raw,&g,&j,&state);if(rc!=IFS_FS_OK)return rc;
+    rc=decode_journal(h,raw,&g,&j,&state);if(rc!=IFS_FS_OK)return rc;
     s.recovered=0u;
     if(pending(state)) {
         if(!writable(h))return IFS_FS_ACCESS;
         if(h->logical_sector_bytes!=B)return IFS_FS_UNSUPPORTED;
-        rc=state==FOREIGN_PREPARING?write_journal(h,&g,NULL):replay(h,&g,&j);
+        rc=(state==FOREIGN_PREPARING || state==EXTERNAL_PREPARING)?write_journal(h,&g,NULL):replay(h,&g,&j);
         if(rc!=IFS_FS_OK)return rc;
-        state=state==PROVIDER_PENDING?PROVIDER_CLEAN:FOREIGN_CLEAN;
+        if(state==PROVIDER_PENDING)state=PROVIDER_CLEAN;
+        else if(state==EXTERNAL_PREPARING || state==EXTERNAL_PENDING)state=FOREIGN_OPAQUE;
+        else state=FOREIGN_CLEAN;
         s.recovered=1u;
     }
     zero(&s.h,sizeof s.h);
@@ -499,7 +596,6 @@ static int mutate(void *v,int plan)
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     if(!writable(&s.h))return IFS_FS_ACCESS;
     if(s.h.logical_sector_bytes!=B)return IFS_FS_UNSUPPORTED;
-    if(s.journal==FOREIGN_OPAQUE)return IFS_FS_UNSUPPORTED;
     if(s.plan && !plan)return IFS_FS_BUSY;
     return IFS_FS_OK;
 }
@@ -773,7 +869,6 @@ static int plan_impl(void *v,const char *path,uint32_t policy,void **out)
     *out=NULL;
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     if(!path || (policy!=0u && policy!=10u))return IFS_FS_INVALID;
-    if(s.journal==FOREIGN_OPAQUE)return IFS_FS_UNSUPPORTED;
     if(s.plan || s.plan_generation==UINTPTR_MAX)return IFS_FS_BUSY;
     if(s.root.first!=s.g.data)return IFS_FS_UNSUPPORTED;
     Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
@@ -897,11 +992,13 @@ static int recover_impl(void *v,uint32_t flags,uint64_t *repaired)
     if(s.plan)return IFS_FS_BUSY;
     uint8_t raw[B];Geometry g;Intent j;unsigned state;
     int rc=geometry(&s.h,raw,&g);if(rc!=IFS_FS_OK)return rc;
-    rc=decode_journal(raw,&g,&j,&state);if(rc!=IFS_FS_OK)return rc;
+    rc=decode_journal(&s.h,raw,&g,&j,&state);if(rc!=IFS_FS_OK)return rc;
     if(pending(state)) {
-        rc=state==FOREIGN_PREPARING?write_journal(&s.h,&g,NULL):replay(&s.h,&g,&j);
+        rc=(state==FOREIGN_PREPARING || state==EXTERNAL_PREPARING)?write_journal(&s.h,&g,NULL):replay(&s.h,&g,&j);
         if(rc!=IFS_FS_OK)return rc;
-        state=state==PROVIDER_PENDING?PROVIDER_CLEAN:FOREIGN_CLEAN;
+        if(state==PROVIDER_PENDING)state=PROVIDER_CLEAN;
+        else if(state==EXTERNAL_PREPARING || state==EXTERNAL_PENDING)state=FOREIGN_OPAQUE;
+        else state=FOREIGN_CLEAN;
         ++s.recovered;
     }
     rc=refresh();if(rc!=IFS_FS_OK)return rc;
