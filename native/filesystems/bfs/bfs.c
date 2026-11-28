@@ -1292,6 +1292,22 @@ static int check_impl(void *v,uint32_t flags,uint64_t *errors)
     if(rc==IFS_FS_CORRUPT){*errors=1u;return IFS_FS_OK;}
     return rc;
 }
+static int trim_impl(void *v,uint64_t offset,uint64_t length)
+{
+    int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
+    if(!(s.h.capabilities&IFS_FS_HOST_DISCARD))return IFS_FS_UNSUPPORTED;
+    if(!length || offset%B || length%B || offset<(uint64_t)s.g.data*B ||
+       offset>=s.g.bytes || length>s.g.bytes-offset)return IFS_FS_INVALID;
+    uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
+    uint32_t first=(uint32_t)(offset/B),count=(uint32_t)(length/B);
+    for(uint32_t block=0;block<count;++block)
+        if(bit(map,first+block)){rc=IFS_FS_ACCESS;break;}
+    s.h.release(s.h.context,map);
+    if(rc!=IFS_FS_OK)return rc;
+    if(cancelled(&s.h))return IFS_FS_BUSY;
+    if(s.h.discard(s.h.context,offset,length)!=0)return IFS_FS_IO_ERROR;
+    return barrier(&s.h);
+}
 static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,
                        const char *label,uint32_t flags)
 {
@@ -1497,6 +1513,7 @@ WRAP_VOLUME(label,(void *v,char *p,uint32_t cap,uint32_t *n),label_impl(v,p,cap,
 WRAP_VOLUME(set_label,(void *v,const char *p),set_label_impl(v,p))
 WRAP_VOLUME(resize_volume,(void *v,uint64_t n,uint32_t f),resize_impl(v,n,f))
 WRAP_VOLUME(check,(void *v,uint32_t flags,uint64_t *n),check_impl(v,flags,n))
+WRAP_VOLUME(trim_volume,(void *v,uint64_t o,uint64_t n),trim_impl(v,o,n))
 WRAP_HOST(format,(const IfsFsHostRuntimeV2 *h,uint32_t v,const char *p,uint32_t f),format_impl(h,v,p,f))
 WRAP_VOLUME(map,(void *v,const char *p,uint64_t f,IfsFsExtentV2 *o,uint32_t c,uint32_t *n),map_impl(v,p,f,o,c,n))
 WRAP_VOLUME(plan,(void *v,const char *p,uint32_t policy,void **o),plan_impl(v,p,policy,o))
@@ -1550,10 +1567,10 @@ static const IfsFsCoreOpsV2 core={
 static const IfsFsVolumeOpsV2 volume={
     .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsVolumeOpsV2),IFS_FS_GROUP_VOLUME,0,
         IFS_FS_VOLUME_QUERY|IFS_FS_VOLUME_LABEL_GET|IFS_FS_VOLUME_LABEL_SET|
-        IFS_FS_VOLUME_SYNC|IFS_FS_VOLUME_RESIZE|
-        IFS_FS_VOLUME_FORMAT|IFS_FS_VOLUME_CHECK},
+        IFS_FS_VOLUME_SYNC|IFS_FS_VOLUME_RESIZE|IFS_FS_VOLUME_CHECK|
+        IFS_FS_VOLUME_REPAIR|IFS_FS_VOLUME_TRIM|IFS_FS_VOLUME_FORMAT},
     .query=query,.label=label,.set_label=set_label,.sync=sync_volume,
-    .resize=resize_volume,.format=format,.check=check};
+    .resize=resize_volume,.check=check,.repair=recover,.trim=trim_volume,.format=format};
 static const IfsFsAllocationOpsV2 allocation_ops={
     .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsAllocationOpsV2),IFS_FS_GROUP_ALLOCATION,0,IFS_FS_ALLOCATION_MAP},
     .map=allocation};
