@@ -107,7 +107,7 @@ static void oracle(Disk *d,void *v)
     }
     for(uint32_t i=first;i<end/B;i++)if(!map[i]){map[i]=IFS_FS_SPACE_FREE;free_bytes+=B;}
     IfsFsVolumeInfoV2 info={.structure_bytes=sizeof info};
-    assert(vol->query(v,&info)==IFS_FS_OK&&info.free_bytes==free_bytes&&info.total_bytes==end);
+    assert(vol->query(v,&info)==IFS_FS_OK&&info.free_bytes==free_bytes&&info.total_bytes==end-(uint64_t)first*B);
     uint64_t at=0,unknown=0;unsigned pages=0;
     while(1){
         IfsFsAllocationRangeV2 ranges[3]={{0}};uint32_t count=99,cap=1+pages++%3;uint64_t next=at;
@@ -230,7 +230,9 @@ static void outcome(void *v,unsigned op,const unsigned char *before,const unsign
     char label[8];uint32_t n=0;assert(vol->label(v,label,sizeof label,&n)==IFS_FS_OK);
     assert(!strcmp(label,"BEFORE")||(op==6&&!strcmp(label,"AFTER")));
     IfsFsVolumeInfoV2 i={.structure_bytes=sizeof i};assert(vol->query(v,&i)==IFS_FS_OK);
-    assert(i.total_bytes==SIZE||(op==7&&i.total_bytes==SIZE/2));
+    /* VOLUME capacity counts usable filesystem blocks, not the reserved inode table. */
+    uint32_t start=u32(disks[0].image+4),prefix=((start+B-1)/B)*B;
+    assert(i.total_bytes==SIZE-prefix||(op==7&&i.total_bytes==SIZE/2-prefix));
 }
 static void crashes(void)
 {
