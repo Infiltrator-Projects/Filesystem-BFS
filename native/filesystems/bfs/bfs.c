@@ -3,8 +3,8 @@
  * Native Common V2 implementation of the fixed little-endian disk
  * structures. BFS has contiguous file allocations by design: ordinary
  * defrag compacts inter-file holes; growth reserves adjacent free blocks.
- * The formatter marks its reserved superblock padding for a redo journal.
- * Foreign media can be read but are never modified by this implementation.
+ * The formatter reserves a persistent redo record. Ordinary BFS volumes
+ * may borrow unused padding for a single transaction and return it intact.
  */
 #include <infiltratr/filesystem_module_v2.h>
 #include <stdint.h>
@@ -26,6 +26,18 @@ enum { B=512, I=64, D=16, ROOT=2, MAXINO=513, MAXNAME=14,
        JOFF=64, JLEN=224 };
 #define MAGIC UINT32_C(0x1badface)
 #define NONE UINT32_MAX
+/* These values differ from the native clean sentinel in one byte and lie
+ * outside the largest BFS block address. The other native relocation word
+ * stays unchanged. The reversible sequence is PREPARE, REDO, PREPARE, clean. */
+#define FOREIGN_PREPARE UINT32_C(0xfffffff1)
+#define FOREIGN_REDO    UINT32_C(0xfffffff2)
+enum { FOREIGN_CLEAN, PROVIDER_CLEAN, PROVIDER_PENDING, FOREIGN_PREPARING,
+       FOREIGN_PENDING, FOREIGN_OPAQUE };
+static int pending(unsigned state)
+{
+    return state==PROVIDER_PENDING || state==FOREIGN_PREPARING || state==FOREIGN_PENDING;
+}
+
 static const uint8_t jmagic[8]={'I','F','S','B','F','S','2',0};
 
 static void copy(void *d,const void *s,size_t n)
@@ -288,14 +300,22 @@ static void encode_journal(uint8_t raw[B],const Geometry *g,const Intent *j)
 }
 static int decode_journal(const uint8_t raw[B],const Geometry *g,Intent *j,unsigned *state)
 {
-    const uint8_t *p=raw+JOFF;*state=0;
-    const int clean=get32(raw+12)==NONE && get32(raw+16)==NONE;
-    if(!eq(p,jmagic,sizeof jmagic))return clean?IFS_FS_OK:IFS_FS_CORRUPT;
+    const uint8_t *p=raw+JOFF;
+    const uint32_t from=get32(raw+12),to=get32(raw+16);
+    const int clean=from==NONE && to==NONE;
+    const int temporary=from==FOREIGN_REDO && to==NONE;
+    if(from==FOREIGN_PREPARE && to==NONE){*state=FOREIGN_PREPARING;return IFS_FS_OK;}
+    if(!eq(p,jmagic,sizeof jmagic)) {
+        if(!clean)return IFS_FS_CORRUPT;
+        *state=FOREIGN_CLEAN;
+        for(uint32_t i=0;i<JLEN;++i)if(p[i]){*state=FOREIGN_OPAQUE;break;}
+        return IFS_FS_OK;
+    }
     if(get32(p+JLEN-4u)!=checksum(p) || get32(p+8)!=g->data ||
        get32(p+12)!=g->total || get32(p+16)>1u)return IFS_FS_CORRUPT;
-    *state=get32(p+16)?2u:1u;
-    if((*state==1u)!=clean)return IFS_FS_CORRUPT;
-    if(*state==2u) {
+    *state=get32(p+16)?(temporary?FOREIGN_PENDING:PROVIDER_PENDING):PROVIDER_CLEAN;
+    if((*state==PROVIDER_CLEAN)!=clean)return IFS_FS_CORRUPT;
+    if(pending(*state)) {
         zero(j,sizeof *j);j->inode=get32(p+20);j->slot=get32(p+24);
         copy(j->old_inode,p+28,I);copy(j->new_inode,p+92,I);
         copy(j->old_dir,p+156,D);copy(j->new_dir,p+172,D);
@@ -310,7 +330,29 @@ static int write_journal(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Int
     int rc=geometry(h,raw,&current);if(rc!=IFS_FS_OK)return rc;
     if(current.data!=g->data || current.total!=g->total || current.maxino!=g->maxino)
         return IFS_FS_CORRUPT;
-    encode_journal(raw,g,j);return durable(h,0,raw,B);
+    Intent prior;unsigned state;
+    rc=decode_journal(raw,g,&prior,&state);if(rc!=IFS_FS_OK)return rc;
+    if(state==FOREIGN_OPAQUE)return IFS_FS_UNSUPPORTED;
+    if(state==PROVIDER_CLEAN || state==PROVIDER_PENDING) {
+        encode_journal(raw,g,j);
+        return durable(h,0,raw,B);
+    }
+    if(j && state!=FOREIGN_CLEAN)return IFS_FS_CORRUPT;
+    /* PREPARE guarantees that both the old and new metadata are individually
+     * durable whenever the intent is discarded. Entries outside the borrowed
+     * zero padding, including the SCO saved move cursors, are never changed. */
+    uint8_t word[4],check[JLEN];
+    put32(word,FOREIGN_PREPARE);
+    rc=durable(h,12,word,sizeof word);
+    if(rc!=IFS_FS_OK)return rc;
+    if(j)encode_journal(raw,g,j);
+    else zero(raw+JOFF,JLEN);
+    rc=durable(h,JOFF,raw+JOFF,JLEN);
+    if(rc==IFS_FS_OK)rc=rd(h,JOFF,check,sizeof check);
+    if(rc!=IFS_FS_OK)return rc;
+    if(!eq(check,raw+JOFF,JLEN))return IFS_FS_IO_ERROR;
+    put32(word,j?FOREIGN_REDO:NONE);
+    return durable(h,12,word,sizeof word);
 }
 static int hash_data(const IfsFsHostRuntimeV2 *h,const Node *n,uint64_t *digest)
 {
@@ -400,11 +442,12 @@ static int commit(Intent *j)
     Node n;int rc=decode(&s.g,j->inode,j->new_inode,&n);
     if(rc==IFS_FS_OK){rc=hash_data(&s.h,&n,&j->digest);if(rc!=IFS_FS_OK)return rc;}
     else if(rc!=IFS_FS_NOT_FOUND)return rc;
-    s.journal=2u;
+    unsigned clean=s.journal;
+    s.journal=PROVIDER_PENDING;
     rc=write_journal(&s.h,&s.g,j);
     if(rc==IFS_FS_OK)rc=replay(&s.h,&s.g,j);
     if(rc==IFS_FS_OK)rc=refresh();
-    if(rc==IFS_FS_OK)s.journal=1u;
+    if(rc==IFS_FS_OK)s.journal=clean;
     return rc;
 }
 static int probe_impl(const IfsFsHostRuntimeV2 *h,uint32_t *variant)
@@ -426,11 +469,13 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
     int rc=geometry(h,raw,&g);if(rc!=IFS_FS_OK)return rc;
     rc=decode_journal(raw,&g,&j,&state);if(rc!=IFS_FS_OK)return rc;
     s.recovered=0u;
-    if(state==2u) {
+    if(pending(state)) {
         if(!writable(h))return IFS_FS_ACCESS;
         if(h->logical_sector_bytes!=B)return IFS_FS_UNSUPPORTED;
-        rc=replay(h,&g,&j);if(rc!=IFS_FS_OK)return rc;
-        state=1u;s.recovered=1u;
+        rc=state==FOREIGN_PREPARING?write_journal(h,&g,NULL):replay(h,&g,&j);
+        if(rc!=IFS_FS_OK)return rc;
+        state=state==PROVIDER_PENDING?PROVIDER_CLEAN:FOREIGN_CLEAN;
+        s.recovered=1u;
     }
     zero(&s.h,sizeof s.h);
     size_t bytes=h->structure_bytes<sizeof s.h?h->structure_bytes:sizeof s.h;
@@ -447,14 +492,14 @@ static int unmount_impl(void *v)
 static int usable(void *v)
 {
     if(!live(v))return IFS_FS_INVALID;
-    return s.journal==2u?IFS_FS_IO_ERROR:IFS_FS_OK;
+    return pending(s.journal)?IFS_FS_IO_ERROR:IFS_FS_OK;
 }
 static int mutate(void *v,int plan)
 {
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     if(!writable(&s.h))return IFS_FS_ACCESS;
     if(s.h.logical_sector_bytes!=B)return IFS_FS_UNSUPPORTED;
-    if(s.journal!=1u)return IFS_FS_UNSUPPORTED;
+    if(s.journal==FOREIGN_OPAQUE)return IFS_FS_UNSUPPORTED;
     if(s.plan && !plan)return IFS_FS_BUSY;
     return IFS_FS_OK;
 }
@@ -728,7 +773,7 @@ static int plan_impl(void *v,const char *path,uint32_t policy,void **out)
     *out=NULL;
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     if(!path || (policy!=0u && policy!=10u))return IFS_FS_INVALID;
-    if(s.journal!=1u)return IFS_FS_UNSUPPORTED;
+    if(s.journal==FOREIGN_OPAQUE)return IFS_FS_UNSUPPORTED;
     if(s.plan || s.plan_generation==UINTPTR_MAX)return IFS_FS_BUSY;
     if(s.root.first!=s.g.data)return IFS_FS_UNSUPPORTED;
     Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
@@ -853,13 +898,14 @@ static int recover_impl(void *v,uint32_t flags,uint64_t *repaired)
     uint8_t raw[B];Geometry g;Intent j;unsigned state;
     int rc=geometry(&s.h,raw,&g);if(rc!=IFS_FS_OK)return rc;
     rc=decode_journal(raw,&g,&j,&state);if(rc!=IFS_FS_OK)return rc;
-    if(!state)return IFS_FS_UNSUPPORTED;
-    if(state==2u) {
-        rc=replay(&s.h,&g,&j);if(rc!=IFS_FS_OK)return rc;
+    if(pending(state)) {
+        rc=state==FOREIGN_PREPARING?write_journal(&s.h,&g,NULL):replay(&s.h,&g,&j);
+        if(rc!=IFS_FS_OK)return rc;
+        state=state==PROVIDER_PENDING?PROVIDER_CLEAN:FOREIGN_CLEAN;
         ++s.recovered;
     }
     rc=refresh();if(rc!=IFS_FS_OK)return rc;
-    s.journal=1u;*repaired=s.recovered;s.recovered=0;return IFS_FS_OK;
+    s.journal=state;*repaired=s.recovered;s.recovered=0;return IFS_FS_OK;
 }
 static int query_impl(void *v,IfsFsVolumeInfoV2 *o)
 {
