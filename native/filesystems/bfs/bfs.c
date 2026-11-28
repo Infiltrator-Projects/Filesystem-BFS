@@ -648,6 +648,68 @@ static uint32_t timestamp(void)
     uint64_t t=s.h.realtime_ns?s.h.realtime_ns(s.h.context)/UINT64_C(1000000000):0u;
     return t>UINT32_MAX?UINT32_MAX:(uint32_t)t;
 }
+static int metadata_seconds(int64_t nanoseconds,uint32_t *seconds)
+{
+    if(!seconds || nanoseconds<0 ||
+       (uint64_t)nanoseconds/UINT64_C(1000000000)>UINT32_MAX)
+        return IFS_FS_INVALID;
+    *seconds=(uint32_t)((uint64_t)nanoseconds/UINT64_C(1000000000));
+    return IFS_FS_OK;
+}
+static int metadata_get_impl(void *v,const char *path,IfsFsMetadataV2 *metadata)
+{
+    int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
+    if(!metadata || metadata->structure_bytes<sizeof *metadata)return IFS_FS_INVALID;
+    Node node;uint8_t raw[I];
+    rc=lookup(&s.h,&s.g,&s.root,path,&node,NULL,raw);
+    if(rc!=IFS_FS_OK)return rc;
+    *metadata=(IfsFsMetadataV2){
+        .structure_bytes=sizeof *metadata,
+        .mask=IFS_FS_METADATA_ACCESSED|IFS_FS_METADATA_MODIFIED|
+              IFS_FS_METADATA_CHANGED|IFS_FS_METADATA_MODE|
+              IFS_FS_METADATA_OWNER|IFS_FS_METADATA_GROUP,
+        .accessed_ns=(int64_t)get32(raw+36)*INT64_C(1000000000),
+        .modified_ns=(int64_t)get32(raw+40)*INT64_C(1000000000),
+        .changed_ns=(int64_t)get32(raw+44)*INT64_C(1000000000),
+        .mode=get32(raw+20),.owner=get32(raw+24),.group=get32(raw+28)};
+    return IFS_FS_OK;
+}
+static int metadata_set_impl(void *v,const char *path,const IfsFsMetadataV2 *metadata)
+{
+    int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
+    const uint32_t supported=IFS_FS_METADATA_ACCESSED|IFS_FS_METADATA_MODIFIED|
+        IFS_FS_METADATA_CHANGED|IFS_FS_METADATA_MODE|
+        IFS_FS_METADATA_OWNER|IFS_FS_METADATA_GROUP;
+    if(!metadata || metadata->structure_bytes<sizeof *metadata || !metadata->mask ||
+       (metadata->mask&~supported))return IFS_FS_INVALID;
+    Intent intent={.slot=NONE};Node node;
+    rc=lookup(&s.h,&s.g,&s.root,path,&node,NULL,intent.old_inode);
+    if(rc!=IFS_FS_OK)return rc;
+    copy(intent.new_inode,intent.old_inode,I);intent.inode=node.ino;
+    if(metadata->mask&IFS_FS_METADATA_ACCESSED) {
+        uint32_t value;rc=metadata_seconds(metadata->accessed_ns,&value);
+        if(rc!=IFS_FS_OK)return rc;
+        put32(intent.new_inode+36,value);
+    }
+    if(metadata->mask&IFS_FS_METADATA_MODIFIED) {
+        uint32_t value;rc=metadata_seconds(metadata->modified_ns,&value);
+        if(rc!=IFS_FS_OK)return rc;
+        put32(intent.new_inode+40,value);
+    }
+    if(metadata->mask&IFS_FS_METADATA_CHANGED) {
+        uint32_t value;rc=metadata_seconds(metadata->changed_ns,&value);
+        if(rc!=IFS_FS_OK)return rc;
+        put32(intent.new_inode+44,value);
+    } else if(s.h.realtime_ns)put32(intent.new_inode+44,timestamp());
+    if(metadata->mask&IFS_FS_METADATA_MODE) {
+        uint32_t kind=metadata->mode&0170000u;
+        if(kind!=(node.type==2u?0040000u:0100000u))return IFS_FS_INVALID;
+        put32(intent.new_inode+20,metadata->mode);
+    }
+    if(metadata->mask&IFS_FS_METADATA_OWNER)put32(intent.new_inode+24,metadata->owner);
+    if(metadata->mask&IFS_FS_METADATA_GROUP)put32(intent.new_inode+28,metadata->group);
+    return commit(&intent);
+}
 static void new_extent(uint8_t raw[I],uint32_t start,uint32_t size)
 {
     put32(raw+4,start);
@@ -1153,6 +1215,8 @@ WRAP(write,(void *v,const char *p,uint64_t a,const void *d,uint32_t n),write_imp
 WRAP(create,(void *v,const char *p,uint32_t t),create_impl(v,p,t))
 WRAP(remove_file,(void *v,const char *p),remove_impl(v,p))
 WRAP(hardlink,(void *v,const char *a,const char *b),hardlink_impl(v,a,b))
+WRAP(metadata_get,(void *v,const char *p,IfsFsMetadataV2 *m),metadata_get_impl(v,p,m))
+WRAP(metadata_set,(void *v,const char *p,const IfsFsMetadataV2 *m),metadata_set_impl(v,p,m))
 WRAP(rename_file,(void *v,const char *a,const char *b),rename_impl(v,a,b))
 WRAP(truncate_file,(void *v,const char *p,uint64_t n),truncate_impl(v,p,n))
 WRAP(query,(void *v,IfsFsVolumeInfoV2 *o),query_impl(v,o))
@@ -1178,7 +1242,10 @@ static void release_plan(void *v,void *p)
     (void)leave(IFS_FS_OK);
 }
 static const IfsFsMetadataOpsV2 metadata={
-    .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsMetadataOpsV2),IFS_FS_GROUP_METADATA,0,IFS_FS_META_HARDLINK},
+    .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsMetadataOpsV2),IFS_FS_GROUP_METADATA,0,
+        IFS_FS_META_GET_TIMES|IFS_FS_META_SET_TIMES|IFS_FS_META_GET_MODE|
+        IFS_FS_META_SET_MODE|IFS_FS_META_HARDLINK},
+    .get=metadata_get,.set=metadata_set,
     .hardlink=hardlink
 };
 static const IfsFsCoreOpsV2 core={
