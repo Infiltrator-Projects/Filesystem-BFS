@@ -1106,7 +1106,14 @@ static int allocation(void *v,uint64_t first,IfsFsAllocationRangeV2 *out,
 {
     if(written)*written=0u;
     if(!enter())return IFS_FS_BUSY;
-    return leave(allocation_impl(v,first,out,capacity,written));
+    /* Select the mounted volume under the same gate as other V2 callbacks.
+     * Allocation enumeration must not use a stale or absent session. */
+    SessionRecord *record=find_session(v);
+    if(!record)return leave(IFS_FS_INVALID);
+    current=&record->value;
+    int rc=allocation_impl(v,first,out,capacity,written);
+    current=NULL;
+    return leave(rc);
 }
 static int plan_impl(void *v,const char *path,uint32_t policy,void **out)
 {
