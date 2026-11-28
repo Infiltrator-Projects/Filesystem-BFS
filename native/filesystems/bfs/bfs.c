@@ -31,6 +31,9 @@ enum { B=512, I=64, D=16, ROOT=2, MAXINO=513, MAXNAME=14,
  * stays unchanged. The reversible sequence is PREPARE, REDO, PREPARE, clean. */
 #define FOREIGN_PREPARE UINT32_C(0xfffffff1)
 #define FOREIGN_REDO    UINT32_C(0xfffffff2)
+/* Provider-only pending superblock transaction, distinct from borrowed
+ * foreign journal markers and all native block addresses. */
+#define PROVIDER_SUPER_REDO UINT32_C(0xfffffff3)
 #define EXTERNAL_PREPARE UINT32_C(0xffffffe1)
 #define EXTERNAL_REDO    UINT32_C(0xffffffe2)
 static const uint8_t external_magic[8]={'B','F','S','r','e','d','o','3'};
@@ -325,6 +328,8 @@ static void encode_journal(uint8_t raw[B],const Geometry *g,const Intent *j)
         if(!j->kind) {
             put32(raw+12,get32(j->old_inode+4));put32(raw+16,get32(j->new_inode+4));
             put32(raw+20,get32(j->old_inode+4));put32(raw+24,get32(j->new_inode+4));
+        } else {
+            put32(raw+12,PROVIDER_SUPER_REDO);put32(raw+16,NONE);
         }
     } else {
         for(uint32_t i=12u;i<=24u;i+=4u)put32(raw+i,NONE);
@@ -386,10 +391,17 @@ static int decode_journal(const IfsFsHostRuntimeV2 *h,const uint8_t raw[B],const
         const uint64_t old_bytes=(uint64_t)get32(p+200)+1u;
         const uint64_t new_bytes=(uint64_t)get32(p+208)+1u;
         if(old_bytes%B || new_bytes%B || record_total!=old_bytes/B ||
+           old_bytes<=(uint64_t)g->data*B || new_bytes<=(uint64_t)g->data*B ||
+           old_bytes>h->volume_bytes || new_bytes>h->volume_bytes ||
            (g->bytes!=old_bytes && g->bytes!=new_bytes))return IFS_FS_CORRUPT;
     } else if(record_total!=g->total)return IFS_FS_CORRUPT;
     *state=get32(p+16)?(temporary?FOREIGN_PENDING:PROVIDER_PENDING):PROVIDER_CLEAN;
-    if((*state==PROVIDER_CLEAN)!=clean)return IFS_FS_CORRUPT;
+    /* Older provider builds accidentally left clean relocation words for
+     * pending label/resize intents. Recover those checksum-validated records
+     * as well; never accept a clean marker on an active inode transaction. */
+    if(*state==PROVIDER_CLEAN && !clean)return IFS_FS_CORRUPT;
+    if(active && clean && !kind)return IFS_FS_CORRUPT;
+    if(from==PROVIDER_SUPER_REDO && (!active || !kind || to!=NONE))return IFS_FS_CORRUPT;
     if(pending(*state)) {
         zero(j,sizeof *j);j->inode=get32(p+20);j->slot=get32(p+24);
         copy(j->old_inode,p+28,I);copy(j->new_inode,p+92,I);
@@ -436,7 +448,10 @@ static int external_journal(const IfsFsHostRuntimeV2 *h,const Geometry *g,const 
             }
         }
         uint32_t limit=g->total;
-        if(j->kind==2u)limit=(uint32_t)(((uint64_t)get32(j->new_super)+1u)/B);
+        if(j->kind==2u) {
+            uint32_t next=(uint32_t)(((uint64_t)get32(j->new_super)+1u)/B);
+            if(next<limit)limit=next;
+        }
         for(uint32_t candidate=g->data;candidate<limit;++candidate)
             if(!bit(map,candidate)){slot=candidate;break;}
         h->release(h->context,map);
@@ -612,6 +627,11 @@ static int commit(Intent *j)
         return rc;
     }
     rc=replay(&s.h,&s.g,j);
+    if(rc==IFS_FS_OK && j->kind==2u) {
+        uint8_t raw[B];Geometry actual;
+        rc=geometry(&s.h,raw,&actual);
+        if(rc==IFS_FS_OK)s.g=actual;
+    }
     if(rc==IFS_FS_OK)rc=refresh();
     if(rc==IFS_FS_OK)s.journal=clean;
     return rc;
@@ -643,6 +663,9 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
         else if(state==EXTERNAL_PREPARING || state==EXTERNAL_PENDING)state=FOREIGN_OPAQUE;
         else state=FOREIGN_CLEAN;
         s.recovered=1u;
+        /* Replay may have changed the volume end. Never publish the
+         * geometry obtained before transaction recovery. */
+        rc=geometry(h,raw,&g);if(rc!=IFS_FS_OK)return rc;
     }
     zero(&s.h,sizeof s.h);
     size_t bytes=h->structure_bytes<sizeof s.h?h->structure_bytes:sizeof s.h;
@@ -1249,7 +1272,9 @@ static int recover_impl(void *v,uint32_t flags,uint64_t *repaired)
         else if(state==EXTERNAL_PREPARING || state==EXTERNAL_PENDING)state=FOREIGN_OPAQUE;
         else state=FOREIGN_CLEAN;
         ++s.recovered;
+        rc=geometry(&s.h,raw,&g);if(rc!=IFS_FS_OK)return rc;
     }
+    s.g=g;
     rc=refresh();if(rc!=IFS_FS_OK)return rc;
     s.journal=state;*repaired=s.recovered;s.recovered=0;return IFS_FS_OK;
 }
@@ -1299,9 +1324,8 @@ static int resize_impl(void *v,uint64_t bytes,uint32_t flags)
     Intent intent={.slot=NONE,.kind=2u};
     put32(intent.old_super,(uint32_t)(s.g.bytes-1u));
     put32(intent.new_super,(uint32_t)(bytes-1u));
-    rc=commit(&intent);if(rc!=IFS_FS_OK)return rc;
-    s.g.bytes=bytes;s.g.total=total;
-    return refresh();
+    /* commit reloads the published geometry before scanning allocations. */
+    return commit(&intent);
 }
 static int check_impl(void *v,uint32_t flags,uint64_t *errors)
 {
