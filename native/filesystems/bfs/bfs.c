@@ -637,7 +637,6 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
     s.recovered=0u;
     if(pending(state)) {
         if(!writable(h))return IFS_FS_ACCESS;
-        if(h->logical_sector_bytes!=B)return IFS_FS_UNSUPPORTED;
         rc=(state==FOREIGN_PREPARING || state==EXTERNAL_PREPARING)?write_journal(h,&g,NULL):replay(h,&g,&j);
         if(rc!=IFS_FS_OK)return rc;
         if(state==PROVIDER_PENDING)state=PROVIDER_CLEAN;
@@ -667,7 +666,6 @@ static int mutate(void *v,int plan)
 {
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     if(!writable(&s.h))return IFS_FS_ACCESS;
-    if(s.h.logical_sector_bytes!=B)return IFS_FS_UNSUPPORTED;
     if(s.plan && !plan)return IFS_FS_BUSY;
     return IFS_FS_OK;
 }
@@ -1215,7 +1213,6 @@ static int recover_impl(void *v,uint32_t flags,uint64_t *repaired)
     *repaired=0;
     if(!live(v) || flags)return IFS_FS_INVALID;
     if(!writable(&s.h))return IFS_FS_ACCESS;
-    if(s.h.logical_sector_bytes!=B)return IFS_FS_UNSUPPORTED;
     if(s.plan)return IFS_FS_BUSY;
     uint8_t raw[B];Geometry g;Intent j;unsigned state;
     int rc=geometry(&s.h,raw,&g);if(rc!=IFS_FS_OK)return rc;
@@ -1313,7 +1310,6 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,
 {
     if(!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
     if(!writable(h))return IFS_FS_ACCESS;
-    if(h->logical_sector_bytes!=B)return IFS_FS_UNSUPPORTED;
     if((variant!=0u && variant!=1u) || flags)return IFS_FS_UNSUPPORTED;
     uint32_t len=0u;
     if(label){while(len<=6u && label[len])++len;if(len>6u)return IFS_FS_INVALID;}
