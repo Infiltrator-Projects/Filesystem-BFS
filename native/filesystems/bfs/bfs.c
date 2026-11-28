@@ -81,18 +81,31 @@ typedef struct {
 } Plan;
 typedef struct {
     IfsFsHostRuntimeV2 h;Geometry g;Node root;
-    uintptr_t token,generation,plan_token,plan_generation;
+    uintptr_t token,plan_token,plan_generation;
     unsigned journal;uint64_t recovered,free_blocks;
     Plan *plan;
 } Session;
-static Session s;
+typedef struct SessionRecord {
+    Session value;
+    struct SessionRecord *next;
+} SessionRecord;
+static Session *current;
+static SessionRecord *sessions;
+static uintptr_t mount_generation;
+#define s (*current)
 static atomic_flag gate=ATOMIC_FLAG_INIT;
 static int enter(void)
 { return !atomic_flag_test_and_set_explicit(&gate,memory_order_acquire); }
 static int leave(int rc)
 { atomic_flag_clear_explicit(&gate,memory_order_release);return rc; }
 static int live(void *v)
-{ return s.token && (uintptr_t)v==s.token; }
+{ return current && s.token && (uintptr_t)v==s.token; }
+static SessionRecord *find_session(void *v)
+{
+    for(SessionRecord *record=sessions;record;record=record->next)
+        if(record->value.token==(uintptr_t)v)return record;
+    return NULL;
+}
 static int cancelled(const IfsFsHostRuntimeV2 *h)
 { return h->cancelled && h->cancelled(h->context); }
 static int writable(const IfsFsHostRuntimeV2 *h)
@@ -605,7 +618,7 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
 {
     if(!v || !o || o->structure_bytes<sizeof *o)return IFS_FS_INVALID;
     *v=NULL;
-    if(s.token || s.generation==UINTPTR_MAX)return IFS_FS_BUSY;
+    if(mount_generation==UINTPTR_MAX)return IFS_FS_NO_SPACE;
     uint8_t raw[B];Geometry g;Intent j;unsigned state;
     int rc=geometry(h,raw,&g);if(rc!=IFS_FS_OK)return rc;
     rc=decode_journal(h,raw,&g,&j,&state);if(rc!=IFS_FS_OK)return rc;
@@ -625,7 +638,7 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
     copy(&s.h,h,bytes);s.h.structure_bytes=(uint32_t)bytes;
     s.g=g;s.journal=state;
     rc=refresh();if(rc!=IFS_FS_OK){zero(&s.h,sizeof s.h);return rc;}
-    s.token=++s.generation;info(o);*v=(void *)s.token;return IFS_FS_OK;
+    s.token=++mount_generation;info(o);*v=(void *)s.token;return IFS_FS_OK;
 }
 static int unmount_impl(void *v)
 {
@@ -1243,7 +1256,6 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,
                        const char *label,uint32_t flags)
 {
     if(!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
-    if(s.token)return IFS_FS_BUSY;
     if(!writable(h))return IFS_FS_ACCESS;
     if(h->logical_sector_bytes!=B)return IFS_FS_UNSUPPORTED;
     if((variant!=0u && variant!=1u) || flags)return IFS_FS_UNSUPPORTED;
@@ -1281,43 +1293,79 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,
 
 /* All exported callbacks share the same non-reentrant operation gate.
  * The Common host is the sole authority for bounded physical I/O. */
-#define WRAP(name,args,call) static int name args {if(!enter())return IFS_FS_BUSY;return leave(call);}
-WRAP(probe,(const IfsFsHostRuntimeV2 *h,uint32_t *n),probe_impl(h,n))
-WRAP(mount,(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o),mount_impl(h,v,o))
-WRAP(unmount,(void *v),unmount_impl(v))
-WRAP(stat,(void *v,const char *p,IfsFsEntryV2 *o),stat_impl(v,p,o))
-WRAP(list,(void *v,const char *p,uint32_t n,IfsFsEntryV2 *o),list_impl(v,p,n,o))
-WRAP(read,(void *v,const char *p,uint64_t a,void *d,uint32_t n),read_impl(v,p,a,d,n))
-WRAP(write,(void *v,const char *p,uint64_t a,const void *d,uint32_t n),write_impl(v,p,a,d,n,0))
-WRAP(create,(void *v,const char *p,uint32_t t),create_impl(v,p,t))
-WRAP(remove_file,(void *v,const char *p),remove_impl(v,p))
-WRAP(hardlink,(void *v,const char *a,const char *b),hardlink_impl(v,a,b))
-WRAP(metadata_get,(void *v,const char *p,IfsFsMetadataV2 *m),metadata_get_impl(v,p,m))
-WRAP(metadata_set,(void *v,const char *p,const IfsFsMetadataV2 *m),metadata_set_impl(v,p,m))
-WRAP(rename_file,(void *v,const char *a,const char *b),rename_impl(v,a,b))
-WRAP(truncate_file,(void *v,const char *p,uint64_t n),truncate_impl(v,p,n))
-WRAP(query,(void *v,IfsFsVolumeInfoV2 *o),query_impl(v,o))
-WRAP(label,(void *v,char *p,uint32_t cap,uint32_t *n),label_impl(v,p,cap,n))
-WRAP(set_label,(void *v,const char *p),set_label_impl(v,p))
-WRAP(resize_volume,(void *v,uint64_t n,uint32_t f),resize_impl(v,n,f))
-WRAP(check,(void *v,uint32_t flags,uint64_t *n),check_impl(v,flags,n))
-WRAP(format,(const IfsFsHostRuntimeV2 *h,uint32_t v,const char *p,uint32_t f),format_impl(h,v,p,f))
-WRAP(map,(void *v,const char *p,uint64_t f,IfsFsExtentV2 *o,uint32_t c,uint32_t *n),map_impl(v,p,f,o,c,n))
-WRAP(plan,(void *v,const char *p,uint32_t policy,void **o),plan_impl(v,p,policy,o))
-WRAP(execute,(void *v,void *p,uint64_t *n),execute_impl(v,p,n))
-WRAP(verify,(void *v,void *p),verify_impl(v,p))
-WRAP(recover,(void *v,uint32_t flags,uint64_t *n),recover_impl(v,flags,n))
-static int sync_volume(void *v)
+#define WRAP_HOST(name,args,call) static int name args { \
+    if(!enter())return IFS_FS_BUSY; \
+    int rc=(call); \
+    return leave(rc); }
+#define WRAP_VOLUME(name,args,call) static int name args { \
+    if(!enter())return IFS_FS_BUSY; \
+    SessionRecord *record=find_session(v); \
+    if(!record)return leave(IFS_FS_INVALID); \
+    current=&record->value; \
+    int rc=(call); \
+    current=NULL; \
+    return leave(rc); }
+WRAP_HOST(probe,(const IfsFsHostRuntimeV2 *h,uint32_t *n),probe_impl(h,n))
+static int mount(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
 {
+    if(!v || !ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
     if(!enter())return IFS_FS_BUSY;
-    int rc=usable(v);
-    if(rc==IFS_FS_OK && writable(&s.h))rc=barrier(&s.h);
+    SessionRecord *record=h->allocate(h->context,sizeof *record);
+    if(!record)return leave(IFS_FS_NO_MEMORY);
+    zero(record,sizeof *record);current=&record->value;
+    int rc=mount_impl(h,v,o);
+    if(rc==IFS_FS_OK){record->next=sessions;sessions=record;}
+    current=NULL;
+    if(rc!=IFS_FS_OK)h->release(h->context,record);
     return leave(rc);
 }
+static int unmount(void *v)
+{
+    if(!enter())return IFS_FS_BUSY;
+    SessionRecord **link=&sessions;
+    while(*link && (*link)->value.token!=(uintptr_t)v)link=&(*link)->next;
+    if(!*link)return leave(IFS_FS_INVALID);
+    SessionRecord *record=*link;current=&record->value;
+    IfsFsHostRuntimeV2 host=s.h;int rc=unmount_impl(v);
+    if(rc==IFS_FS_OK){*link=record->next;current=NULL;host.release(host.context,record);}
+    else current=NULL;
+    return leave(rc);
+}
+WRAP_VOLUME(stat,(void *v,const char *p,IfsFsEntryV2 *o),stat_impl(v,p,o))
+WRAP_VOLUME(list,(void *v,const char *p,uint32_t n,IfsFsEntryV2 *o),list_impl(v,p,n,o))
+WRAP_VOLUME(read,(void *v,const char *p,uint64_t a,void *d,uint32_t n),read_impl(v,p,a,d,n))
+WRAP_VOLUME(write,(void *v,const char *p,uint64_t a,const void *d,uint32_t n),write_impl(v,p,a,d,n,0))
+WRAP_VOLUME(create,(void *v,const char *p,uint32_t t),create_impl(v,p,t))
+WRAP_VOLUME(remove_file,(void *v,const char *p),remove_impl(v,p))
+WRAP_VOLUME(hardlink,(void *v,const char *a,const char *b),hardlink_impl(v,a,b))
+WRAP_VOLUME(metadata_get,(void *v,const char *p,IfsFsMetadataV2 *m),metadata_get_impl(v,p,m))
+WRAP_VOLUME(metadata_set,(void *v,const char *p,const IfsFsMetadataV2 *m),metadata_set_impl(v,p,m))
+WRAP_VOLUME(rename_file,(void *v,const char *a,const char *b),rename_impl(v,a,b))
+WRAP_VOLUME(truncate_file,(void *v,const char *p,uint64_t n),truncate_impl(v,p,n))
+WRAP_VOLUME(query,(void *v,IfsFsVolumeInfoV2 *o),query_impl(v,o))
+WRAP_VOLUME(label,(void *v,char *p,uint32_t cap,uint32_t *n),label_impl(v,p,cap,n))
+WRAP_VOLUME(set_label,(void *v,const char *p),set_label_impl(v,p))
+WRAP_VOLUME(resize_volume,(void *v,uint64_t n,uint32_t f),resize_impl(v,n,f))
+WRAP_VOLUME(check,(void *v,uint32_t flags,uint64_t *n),check_impl(v,flags,n))
+WRAP_HOST(format,(const IfsFsHostRuntimeV2 *h,uint32_t v,const char *p,uint32_t f),format_impl(h,v,p,f))
+WRAP_VOLUME(map,(void *v,const char *p,uint64_t f,IfsFsExtentV2 *o,uint32_t c,uint32_t *n),map_impl(v,p,f,o,c,n))
+WRAP_VOLUME(plan,(void *v,const char *p,uint32_t policy,void **o),plan_impl(v,p,policy,o))
+WRAP_VOLUME(execute,(void *v,void *p,uint64_t *n),execute_impl(v,p,n))
+WRAP_VOLUME(verify,(void *v,void *p),verify_impl(v,p))
+WRAP_VOLUME(recover,(void *v,uint32_t flags,uint64_t *n),recover_impl(v,flags,n))
+static int sync_volume_impl(void *v)
+{
+    int rc=usable(v);
+    if(rc==IFS_FS_OK && writable(&s.h))rc=barrier(&s.h);
+    return rc;
+}
+WRAP_VOLUME(sync_volume,(void *v),sync_volume_impl(v))
 static void release_plan(void *v,void *p)
 {
     if(!enter())return;
-    if(getplan(v,p))drop_plan();
+    SessionRecord *record=find_session(v);current=record?&record->value:NULL;
+    if(current && getplan(v,p))drop_plan();
+    current=NULL;
     (void)leave(IFS_FS_OK);
 }
 static const IfsFsMetadataOpsV2 metadata={
