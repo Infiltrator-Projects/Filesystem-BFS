@@ -18,6 +18,8 @@ jobs:
           truncate -s 2M build/foreign.img
           mkfs.bfs -N 64 build/foreign.img
           build/test_bfs ./build/BFS.so build/foreign.img
+      - name: Independent memory and undefined-behavior qualification
+        run: make sanitize
       - name: Native CPU qualification
         run: |
           make clean

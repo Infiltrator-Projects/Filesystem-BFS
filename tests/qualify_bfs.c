@@ -1,0 +1,310 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Independent BFS qualification: only the public Common V2 interface is
+ * invoked. The oracle below derives allocation and payloads from the SCO
+ * on-disk format, not from provider implementation helpers.
+ */
+#include <infiltratr/filesystem_module_v2.h>
+#include <dlfcn.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+
+#define B 512u
+#define SIZE (2u*1024u*1024u)
+#define NF 12u
+#define MAX 8192u
+typedef struct {
+    unsigned char image[SIZE], durable[SIZE];
+    uint32_t sector;
+    unsigned events,fail,reads,fail_read,writes;
+} Disk;
+static Disk disks[2];
+static unsigned char original[SIZE], saved[SIZE];
+static const IfsFsCoreOpsV2 *core;
+static const IfsFsVolumeOpsV2 *vol;
+static const IfsFsHandlesV2 *handles;
+static const IfsFsMetadataOpsV2 *meta;
+static const IfsFsAllocationOpsV2 *allocation;
+static const IfsFsDefragOpsV2 *defrag;
+static const IfsFsFormatProfileOpsV2 *profiles;
+static uint32_t u32(const unsigned char *p)
+{ return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24; }
+static uint32_t u16(const unsigned char *p){return p[0]|(uint32_t)p[1]<<8;}
+static void p32(unsigned char *p,uint32_t n){for(unsigned i=0;i<4;i++)p[i]=(unsigned char)(n>>(8*i));}
+static int read_at(void *ctx,uint64_t off,void *p,uint32_t n)
+{
+    Disk *d=ctx;
+    assert(n&&n<=4096&&!(off%d->sector)&&!(n%d->sector)&&off<=SIZE&&n<=SIZE-off);
+    if(++d->reads==d->fail_read)return -1;
+    memcpy(p,d->image+off,n);return 0;
+}
+static int write_at(void *ctx,uint64_t off,const void *p,uint32_t n)
+{
+    Disk *d=ctx;
+    assert(n&&n<=4096&&!(off%d->sector)&&!(n%d->sector)&&off<=SIZE&&n<=SIZE-off);
+    if(++d->events==d->fail)return -1;
+    ++d->writes;memcpy(d->image+off,p,n);return 0;
+}
+static int flush(void *ctx)
+{
+    Disk *d=ctx;if(++d->events==d->fail)return -1;
+    memcpy(d->durable,d->image,SIZE);return 0;
+}
+static void *allocate(void *ctx,size_t n){(void)ctx;return malloc(n);}
+static void release(void *ctx,void *p){(void)ctx;free(p);}
+static IfsFsHostRuntimeV2 host(Disk *d)
+{
+    return (IfsFsHostRuntimeV2){.abi_version=2,.structure_bytes=sizeof(IfsFsHostRuntimeV2),
+        .capabilities=IFS_FS_HOST_EXCLUSIVE|IFS_FS_HOST_DURABLE,.volume_bytes=SIZE,
+        .logical_sector_bytes=d->sector,.physical_sector_bytes=d->sector,.maximum_transfer_bytes=4096,
+        .context=d,.read_at=read_at,.write_at=write_at,.flush=flush,.allocate=allocate,.release=release};
+}
+static void *mount(IfsFsHostRuntimeV2 *h)
+{
+    IfsFsVolumeInfoV2 i={.structure_bytes=sizeof i};void *v=NULL;
+    assert(core->mount(h,&v,&i)==IFS_FS_OK&&v&&i.block_bytes==B);return v;
+}
+static void fresh(Disk *d,uint32_t sector,const char *label)
+{
+    memset(d,0,sizeof *d);d->sector=sector;
+    IfsFsHostRuntimeV2 h=host(d);
+    assert(vol->format(&h,1,label,0)==IFS_FS_OK);
+}
+static int stat_size(void *v,const char *path,uint64_t *size)
+{
+    char name[32];IfsFsEntryV2 e={.structure_bytes=sizeof e,.name=name,.name_capacity=sizeof name};
+    int rc=core->stat(v,path,&e);if(rc==IFS_FS_OK)*size=e.size_bytes;return rc;
+}
+/* The independently decoded root and inode table must agree with all
+ * provider allocation pages, including the reserved tail after shrink. */
+static void oracle(Disk *d,void *v)
+{
+    const unsigned char *a=d->image;
+    assert(u32(a)==0x1badfaceu);
+    uint32_t start=u32(a+4),end=u32(a+8)+1u;
+    assert(start>=B+64&&start<end&&end<=SIZE&&!(end%B));
+    unsigned char map[SIZE/B]={0};uint32_t refs[SIZE/B]={0};
+    uint32_t first=(start+B-1)/B;
+    for(uint32_t i=0;i<first;i++)map[i]=IFS_FS_SPACE_RESERVED;
+    for(uint32_t i=end/B;i<SIZE/B;i++)map[i]=IFS_FS_SPACE_RESERVED;
+    const unsigned char *root=a+B;
+    uint32_t root_at=u32(root+4)*B,root_end=u32(root+12)+1u;
+    assert(root_at>=first*B&&root_end<=end&&root_end>=root_at&&!( (root_end-root_at)%16u));
+    for(uint32_t at=root_at;at<root_end;at+=16){
+        uint32_t ino=u16(a+at);if(!ino)continue;
+        assert(ino>=2&&B+(ino-2)*64<start&&ino<SIZE/B);++refs[ino];
+    }
+    uint64_t free_bytes=0;
+    for(uint32_t at=B,ino=2;at<start;at+=64,ino++){
+        const unsigned char *r=a+at;if(!u16(r)){assert(!refs[ino]);continue;}
+        assert(u16(r)==ino&&u32(r+32)==refs[ino]&&refs[ino]);
+        uint32_t lo=u32(r+4),hi=u32(r+8);
+        if(!lo){assert(!hi);continue;}
+        assert(lo>=first&&hi>=lo&&hi<end/B);
+        for(uint32_t i=lo;i<=hi;i++){assert(!map[i]);map[i]=IFS_FS_SPACE_ALLOCATED;}
+    }
+    for(uint32_t i=first;i<end/B;i++)if(!map[i]){map[i]=IFS_FS_SPACE_FREE;free_bytes+=B;}
+    IfsFsVolumeInfoV2 info={.structure_bytes=sizeof info};
+    assert(vol->query(v,&info)==IFS_FS_OK&&info.free_bytes==free_bytes&&info.total_bytes==end);
+    uint64_t at=0,unknown=0;unsigned pages=0;
+    while(1){
+        IfsFsAllocationRangeV2 ranges[3]={{0}};uint32_t count=99,cap=1+pages++%3;uint64_t next=at;
+        int rc=allocation->map(v,at,ranges,cap,&count);
+        assert(ifs_fs_allocation_page_v2_valid(SIZE,at,rc,ranges,cap,count,&next,&unknown));
+        if(rc==IFS_FS_END)break;
+        for(uint32_t j=0;j<count;j++){
+            const IfsFsAllocationRangeV2 *r=&ranges[j];
+            for(uint64_t p=r->physical_offset;p<r->physical_offset+r->length;p+=B)
+                assert(map[p/B]==r->state);
+        }
+        assert(next>at);at=next;
+    }
+    assert(at==SIZE&&!unknown);
+    uint64_t errors=99;assert(vol->check(v,0,&errors)==IFS_FS_OK&&!errors);
+}
+static uint32_t rnd(uint32_t *s){uint32_t x=*s;x^=x<<13;x^=x>>17;x^=x<<5;return *s=x;}
+typedef struct { unsigned char bytes[MAX];uint32_t length;int present; } Model;
+static Model model[2][NF];
+static void name(char *out,unsigned i){snprintf(out,16,"/F%02u",i);}
+static void compare(void *v,unsigned d)
+{
+    unsigned char got[MAX];
+    for(unsigned i=0;i<NF;i++){
+        char path[16];name(path,i);Model *m=&model[d][i];uint64_t len=0;
+        int rc=stat_size(v,path,&len);
+        if(!m->present){assert(rc==IFS_FS_NOT_FOUND);continue;}
+        assert(rc==IFS_FS_OK&&len==m->length);
+        if(len){assert(core->read(v,path,0,got,(uint32_t)len)==IFS_FS_OK);assert(!memcmp(got,m->bytes,len));}
+    }
+}
+static void sessions(void)
+{
+    IfsFsHostRuntimeV2 h[2];void *v[2];memset(model,0,sizeof model);
+    for(unsigned i=0;i<2;i++){fresh(&disks[i],i?4096:B,i?"SECOND":"FIRST");h[i]=host(&disks[i]);v[i]=mount(&h[i]);}
+    assert(v[0]!=v[1]);
+    uint32_t seed=0x85a31d47u;unsigned char payload[1024];
+    for(unsigned step=0;step<2000;step++){
+        unsigned d=rnd(&seed)%2,i=rnd(&seed)%NF,op=rnd(&seed)%5;Model *m=&model[d][i];
+        char path[16];name(path,i);
+        if(!m->present){assert(core->create(v[d],path,IFS_FS_ENTRY_FILE)==IFS_FS_OK);m->present=1;}
+        else if(op==0){assert(core->remove(v[d],path)==IFS_FS_OK);memset(m,0,sizeof *m);}
+        else if(op==1){
+            uint32_t size=rnd(&seed)%MAX;
+            assert(core->truncate(v[d],path,size)==IFS_FS_OK);
+            if(size>m->length)memset(m->bytes+m->length,0,size-m->length);
+            m->length=size;
+        }else{
+            uint32_t n=1+rnd(&seed)%sizeof payload,off=rnd(&seed)%(MAX-n+1);
+            for(uint32_t j=0;j<n;j++)payload[j]=(unsigned char)rnd(&seed);
+            assert(core->write(v[d],path,off,payload,n)==IFS_FS_OK);
+            if(off>m->length)memset(m->bytes+m->length,0,off-m->length);
+            memcpy(m->bytes+off,payload,n);if(off+n>m->length)m->length=off+n;
+        }
+        if(step%25==0){for(unsigned k=0;k<2;k++){compare(v[k],k);oracle(&disks[k],v[k]);}}
+        if(step%97==0){assert(core->unmount(v[d])==IFS_FS_OK);v[d]=mount(&h[d]);}
+    }
+    for(unsigned i=0;i<2;i++){
+        compare(v[i],i);oracle(&disks[i],v[i]);assert(core->unmount(v[i])==IFS_FS_OK);
+    }
+    puts("PASS: 2000 deterministic operations, 512/4096-byte sectors, two isolated mounts, raw allocation and byte-model oracle");
+}
+static void handles_and_metadata(void)
+{
+    fresh(&disks[0],B,"ONE");fresh(&disks[1],B,"TWO");
+    IfsFsHostRuntimeV2 h=host(&disks[0]),other=host(&disks[1]);void *v=mount(&h),*w=mount(&other),*f=NULL;
+    assert(handles->open(v,"/A",IFS_FS_OPEN_READ|IFS_FS_OPEN_WRITE|IFS_FS_OPEN_CREATE,&f)==IFS_FS_OK&&f);
+    unsigned char a[777],b[900];memset(a,0x93,sizeof a);uint32_t n=0;
+    assert(handles->pwrite(v,f,37,a,sizeof a,&n)==IFS_FS_OK&&n==sizeof a);
+    assert(handles->pread(w,f,0,b,sizeof b,&n)!=IFS_FS_OK&&!n);
+    assert(meta->hardlink(v,"/A","/B")==IFS_FS_OK);
+    assert(core->rename(v,"/A","/C")==IFS_FS_OK);
+    assert(core->remove(v,"/C")==IFS_FS_OK);
+    assert(core->remove(v,"/B")==IFS_FS_BUSY);
+    assert(handles->pread(v,f,0,b,sizeof b,&n)==IFS_FS_OK&&n==sizeof a+37);
+    for(unsigned i=0;i<37;i++)assert(!b[i]);
+    assert(!memcmp(a,b+37,sizeof a));
+    IfsFsMetadataV2 m={.structure_bytes=sizeof m,.mask=IFS_FS_METADATA_MODE|IFS_FS_METADATA_OWNER|IFS_FS_METADATA_GROUP,
+        .mode=0100600,.owner=123,.group=456};
+    assert(meta->set(v,"/B",&m)==IFS_FS_OK);
+    memset(&m,0,sizeof m);m.structure_bytes=sizeof m;
+    assert(meta->get(v,"/B",&m)==IFS_FS_OK&&m.mode==0100600&&m.owner==123&&m.group==456);
+    assert(handles->sync(v,f,0)==IFS_FS_OK);
+    assert(core->unmount(v)==IFS_FS_BUSY);
+    assert(handles->close(v,f)==IFS_FS_OK);
+    assert(handles->pread(v,f,0,b,sizeof b,&n)!=IFS_FS_OK&&!n);
+    oracle(&disks[0],v);oracle(&disks[1],w);
+    assert(core->unmount(v)==IFS_FS_OK&&core->unmount(w)==IFS_FS_OK);
+    v=mount(&h);assert(meta->get(v,"/B",&m)==IFS_FS_OK&&m.owner==123);
+    assert(core->remove(v,"/B")==IFS_FS_OK);assert(core->unmount(v)==IFS_FS_OK);
+    puts("PASS: handles, stale/cross-volume tokens, hard links, metadata, rename, busy unmount and persistence");
+}
+/* A crash may leave the complete pre-transaction or post-transaction
+ * namespace, never a torn payload. Volatile bytes are discarded on reboot. */
+static int mutation(void *v,unsigned op,const unsigned char *data)
+{
+    switch(op){
+    case 0:return core->write(v,"/A",19,data,1000);
+    case 1:return core->create(v,"/NEW",IFS_FS_ENTRY_FILE);
+    case 2:return core->rename(v,"/A","/NEW");
+    case 3:return meta->hardlink(v,"/A","/NEW");
+    case 4:return core->truncate(v,"/A",37);
+    case 5:return core->remove(v,"/A");
+    case 6:return vol->set_label(v,"AFTER");
+    default:return vol->resize(v,SIZE/2,0);
+    }
+}
+static void outcome(void *v,unsigned op,const unsigned char *before,const unsigned char *after)
+{
+    unsigned char got[1536];uint64_t a=0,b=0;
+    int ra=stat_size(v,"/A",&a),rb=stat_size(v,"/NEW",&b);
+    if(op==2){assert((ra==IFS_FS_OK&&rb==IFS_FS_NOT_FOUND)||(ra==IFS_FS_NOT_FOUND&&rb==IFS_FS_OK));}
+    else if(op==5){assert(ra==IFS_FS_OK||ra==IFS_FS_NOT_FOUND);assert(rb==IFS_FS_NOT_FOUND);}
+    else {assert(ra==IFS_FS_OK);if(op==1||op==3)assert(rb==IFS_FS_OK||rb==IFS_FS_NOT_FOUND);else assert(rb==IFS_FS_NOT_FOUND);}
+    if(ra==IFS_FS_OK){
+        assert(a==1536||(op==4&&a==37));assert(core->read(v,"/A",0,got,(uint32_t)a)==IFS_FS_OK);
+        assert(!memcmp(got,before,a)||(op==0&&!memcmp(got,after,a)));
+    }
+    if(rb==IFS_FS_OK){assert(b==(op==1?0u:1536u));if(b){assert(core->read(v,"/NEW",0,got,(uint32_t)b)==IFS_FS_OK&&!memcmp(got,before,b));}}
+    char label[8];uint32_t n=0;assert(vol->label(v,label,sizeof label,&n)==IFS_FS_OK);
+    assert(!strcmp(label,"BEFORE")||(op==6&&!strcmp(label,"AFTER")));
+    IfsFsVolumeInfoV2 i={.structure_bytes=sizeof i};assert(vol->query(v,&i)==IFS_FS_OK);
+    assert(i.total_bytes==SIZE||(op==7&&i.total_bytes==SIZE/2));
+}
+static void crashes(void)
+{
+    unsigned total=0;unsigned char before[1536],after[1536],patch[1000];
+    for(unsigned i=0;i<sizeof before;i++)before[i]=(unsigned char)(i*31u+i/17u);
+    memset(patch,0x5d,sizeof patch);memcpy(after,before,sizeof before);memcpy(after+19,patch,sizeof patch);
+    for(unsigned sector=B;sector<=4096;sector*=8){
+        Disk *d=&disks[0];fresh(d,sector,"BEFORE");IfsFsHostRuntimeV2 h=host(d);void *v=mount(&h);
+        assert(core->create(v,"/A",1)==IFS_FS_OK&&core->write(v,"/A",0,before,sizeof before)==IFS_FS_OK);
+        assert(core->unmount(v)==IFS_FS_OK);memcpy(original,d->durable,SIZE);
+        for(unsigned op=0;op<8;op++){
+            memcpy(d->image,original,SIZE);memcpy(d->durable,original,SIZE);d->fail=0;v=mount(&h);
+            d->events=0;assert(mutation(v,op,patch)==IFS_FS_OK);unsigned limit=d->events;
+            assert(limit>0);assert(core->unmount(v)==IFS_FS_OK);
+            for(unsigned fault=1;fault<=limit;fault++){
+                memcpy(d->image,original,SIZE);memcpy(d->durable,original,SIZE);
+                d->fail=0;v=mount(&h);d->events=0;d->fail=fault;
+                assert(mutation(v,op,patch)!=IFS_FS_OK);assert(core->unmount(v)==IFS_FS_OK);
+                memcpy(d->image,d->durable,SIZE);d->fail=0;v=mount(&h);
+                outcome(v,op,before,after);oracle(d,v);
+                assert(core->unmount(v)==IFS_FS_OK);++total;
+            }
+        }
+    }
+    printf("PASS: %u individual write/flush fault points across eight mutation classes and two sector sizes\n",total);
+}
+static void corruption_and_access(void)
+{
+    Disk *d=&disks[0];fresh(d,B,"TEST");IfsFsHostRuntimeV2 h=host(d);void *v=mount(&h);
+    unsigned char data[512]={1};assert(core->create(v,"/A",1)==0&&core->write(v,"/A",0,data,sizeof data)==0);
+    assert(core->create(v,"/B",1)==0&&core->write(v,"/B",0,data,sizeof data)==0);
+    assert(core->unmount(v)==0);memcpy(original,d->image,SIZE);
+    for(unsigned k=0;k<6;k++){
+        memcpy(d->image,original,SIZE);
+        uint32_t root=u32(d->image+B+4)*B;
+        switch(k){
+        case 0:p32(d->image+8,UINT32_MAX);break;
+        case 1:p32(d->image+B+64+32,99);break;
+        case 2:p32(d->image+B+128+4,u32(d->image+B+64+4));p32(d->image+B+128+8,u32(d->image+B+64+8));p32(d->image+B+128+12,u32(d->image+B+64+12));break;
+        case 3:d->image[root+2]='x';break;
+        case 4:d->image[B+64]=0xff;break;
+        default:p32(d->image+B+64+8,UINT32_MAX);break;
+        }
+        memcpy(saved,d->image,SIZE);unsigned writes=d->writes;
+        IfsFsVolumeInfoV2 i={.structure_bytes=sizeof i};void *bad=NULL;
+        assert(core->mount(&h,&bad,&i)==IFS_FS_CORRUPT&&!bad);
+        assert(d->writes==writes&&!memcmp(saved,d->image,SIZE));
+    }
+    memcpy(d->image,original,SIZE);h.capabilities=IFS_FS_HOST_READ_ONLY;h.write_at=NULL;h.flush=NULL;
+    v=mount(&h);assert(core->create(v,"/NO",1)==IFS_FS_ACCESS);
+    assert(core->write(v,"/A",0,data,1)==IFS_FS_ACCESS);
+    assert(vol->resize(v,SIZE/2,0)==IFS_FS_ACCESS);
+    assert(vol->set_label(v,"NO")==IFS_FS_ACCESS);
+    d->fail_read=d->reads+1;assert(core->read(v,"/A",0,data,1)==IFS_FS_IO_ERROR);
+    d->fail_read=0;assert(core->unmount(v)==0&&!memcmp(original,d->image,SIZE));
+    puts("PASS: six independent structural corruptions, read-only immutability and injected read error");
+}
+int main(int argc,char **argv)
+{
+    setvbuf(stdout,NULL,_IONBF,0);assert(argc==2);void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
+    if(!lib){fprintf(stderr,"%s\n",dlerror());return 1;}
+    const IfsFsModuleApiV2 *(*entry)(void)=NULL;void *sym=dlsym(lib,IFS_FS_COMMON_EXPORT_V2);
+    assert(sym);memcpy(&entry,&sym,sizeof entry);const IfsFsModuleApiV2 *api=entry();
+    assert(api&&api->abi_version==2&&!strcmp(api->format_id,"bfs"));
+    core=(const void*)api->query_group(IFS_FS_GROUP_CORE,2,2);
+    vol=(const void*)api->query_group(IFS_FS_GROUP_VOLUME,2,2);
+    handles=(const void*)api->query_group(IFS_FS_GROUP_HANDLES,2,2);
+    meta=(const void*)api->query_group(IFS_FS_GROUP_METADATA,2,2);
+    allocation=(const void*)api->query_group(IFS_FS_GROUP_ALLOCATION,2,2);
+    defrag=(const void*)api->query_group(IFS_FS_GROUP_DEFRAG,2,2);
+    profiles=(const void*)api->query_group(IFS_FS_GROUP_FORMAT_PROFILE,2,2);
+    assert(core&&vol&&handles&&meta&&allocation&&defrag&&profiles);
+    assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
+    puts("PASS: canonical V2 ABI discovery");
+    sessions();handles_and_metadata();crashes();corruption_and_access();
+    assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
+}
