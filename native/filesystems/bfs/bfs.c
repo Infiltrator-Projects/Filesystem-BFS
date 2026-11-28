@@ -165,7 +165,7 @@ static int valid_name(const uint8_t *p,uint32_t n)
     if(!n || n>MAXNAME || (n==1u && p[0]=='.') ||
        (n==2u && p[0]=='.' && p[1]=='.'))return 0;
     for(uint32_t i=0;i<n;++i)
-        if(p[i]<32u || p[i]==127u || p[i]=='/' || p[i]=='\\')return 0;
+        if(!p[i] || p[i]=='/')return 0;
     return 1;
 }
 static int path_name(const char *path,const uint8_t **p,uint32_t *n)
@@ -729,6 +729,34 @@ static int directory_slot(Intent *entry)
     if(rc==IFS_FS_OK)entry->slot=visible;
     return rc;
 }
+/* The 14-byte field need not end in NUL. Short names are padded in the
+ * same inode/directory transaction that publishes the reference count. */
+static int commit_name(Intent *j,const uint8_t *name,uint32_t len)
+{
+    if(!valid_name(name,len))return IFS_FS_INVALID;
+    put16(j->new_dir,j->inode);
+    for(uint32_t i=0;i<MAXNAME;++i)j->new_dir[2u+i]=i<len?name[i]:0;
+    return commit(j);
+}
+static int hardlink_impl(void *v,const char *existing,const char *new_path)
+{
+    int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
+    const uint8_t *name;uint32_t len;
+    rc=path_name(new_path,&name,&len);if(rc!=IFS_FS_OK)return rc;
+    Node source,destination;Intent j={.slot=NONE};uint8_t raw[I];
+    rc=lookup(&s.h,&s.g,&s.root,existing,&source,NULL,j.old_inode);
+    if(rc!=IFS_FS_OK)return rc;
+    if(source.ino==ROOT)return IFS_FS_ACCESS;
+    rc=lookup(&s.h,&s.g,&s.root,new_path,&destination,NULL,raw);
+    if(rc==IFS_FS_OK)return IFS_FS_EXISTS;
+    if(rc!=IFS_FS_NOT_FOUND)return rc;
+    if(source.links==UINT32_MAX)return IFS_FS_NO_SPACE;
+    rc=directory_slot(&j);if(rc!=IFS_FS_OK)return rc;
+    j.inode=source.ino;copy(j.new_inode,j.old_inode,I);
+    put32(j.new_inode+32,source.links+1);
+    if(s.h.realtime_ns)put32(j.new_inode+44,timestamp());
+    return commit_name(&j,name,len);
+}
 static int create_impl(void *v,const char *path,uint32_t type)
 {
     int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
@@ -749,13 +777,7 @@ static int create_impl(void *v,const char *path,uint32_t type)
     put16(j.new_inode,j.inode);put32(j.new_inode+16,1u);
     put32(j.new_inode+20,0100644u);put32(j.new_inode+32,1u);
     new_extent(j.new_inode,0,0);
-    /* Explicitly bound the on-disk 14-byte name field at the write site.
-     * The native LTO build must prove the bound independently of lookup. */
-    if(!len || len>sizeof(j.new_dir)-2u)return IFS_FS_INVALID;
-    put16(j.new_dir,j.inode);
-    for(uint32_t i=0u;i<MAXNAME;++i)
-        j.new_dir[2u+i]=i<len?name[i]:0u;
-    return commit(&j);
+    return commit_name(&j,name,len);
 }
 static int remove_impl(void *v,const char *path)
 {
@@ -766,7 +788,10 @@ static int remove_impl(void *v,const char *path)
     if(rc!=IFS_FS_OK)return rc;
     j.inode=f.ino;
     rc=rd(&s.h,dir_at(&s.root,j.slot),j.old_dir,D);if(rc!=IFS_FS_OK)return rc;
-    if(f.links>1u){copy(j.new_inode,j.old_inode,I);put32(j.new_inode+32,f.links-1u);}
+    if(f.links>1u){
+        copy(j.new_inode,j.old_inode,I);put32(j.new_inode+32,f.links-1u);
+        if(s.h.realtime_ns)put32(j.new_inode+44,timestamp());
+    }
     return commit(&j);
 }
 static int rename_impl(void *v,const char *oldpath,const char *newpath)
@@ -783,13 +808,7 @@ static int rename_impl(void *v,const char *oldpath,const char *newpath)
     if(rc!=IFS_FS_OK)return rc;
     j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
     rc=rd(&s.h,dir_at(&s.root,j.slot),j.old_dir,D);if(rc!=IFS_FS_OK)return rc;
-    /* Explicitly bound the on-disk 14-byte name field at the write site.
-     * The native LTO build must prove the bound independently of lookup. */
-    if(!len || len>sizeof(j.new_dir)-2u)return IFS_FS_INVALID;
-    put16(j.new_dir,j.inode);
-    for(uint32_t i=0u;i<MAXNAME;++i)
-        j.new_dir[2u+i]=i<len?name[i]:0u;
-    return commit(&j);
+    return commit_name(&j,name,len);
 }
 /* Ordinary overwrite uses copy-on-write. Appending into the existing
  * extent is safe only when every newly required block is unowned.
@@ -1133,6 +1152,7 @@ WRAP(read,(void *v,const char *p,uint64_t a,void *d,uint32_t n),read_impl(v,p,a,
 WRAP(write,(void *v,const char *p,uint64_t a,const void *d,uint32_t n),write_impl(v,p,a,d,n,0))
 WRAP(create,(void *v,const char *p,uint32_t t),create_impl(v,p,t))
 WRAP(remove_file,(void *v,const char *p),remove_impl(v,p))
+WRAP(hardlink,(void *v,const char *a,const char *b),hardlink_impl(v,a,b))
 WRAP(rename_file,(void *v,const char *a,const char *b),rename_impl(v,a,b))
 WRAP(truncate_file,(void *v,const char *p,uint64_t n),truncate_impl(v,p,n))
 WRAP(query,(void *v,IfsFsVolumeInfoV2 *o),query_impl(v,o))
@@ -1157,6 +1177,10 @@ static void release_plan(void *v,void *p)
     if(getplan(v,p))drop_plan();
     (void)leave(IFS_FS_OK);
 }
+static const IfsFsMetadataOpsV2 metadata={
+    .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsMetadataOpsV2),IFS_FS_GROUP_METADATA,0,IFS_FS_META_HARDLINK},
+    .hardlink=hardlink
+};
 static const IfsFsCoreOpsV2 core={
     .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsCoreOpsV2),IFS_FS_GROUP_CORE,0,IFS_FS_CORE_ALL},
     .probe=probe,.mount=mount,.unmount=unmount,.stat=stat,.directory_entry=list,
@@ -1197,6 +1221,7 @@ static const IfsFsGroupHeaderV2 *group(uint32_t id,uint32_t min,uint32_t max)
 {
     if(min>IFS_FS_GROUP_ABI_V2 || max<IFS_FS_GROUP_ABI_V2)return NULL;
     if(id==IFS_FS_GROUP_CORE)return &core.header;
+    if(id==IFS_FS_GROUP_METADATA)return &metadata.header;
     if(id==IFS_FS_GROUP_VOLUME)return &volume.header;
     if(id==IFS_FS_GROUP_DEFRAG)return &defrag.header;
     if(id==IFS_FS_GROUP_ALLOCATION)return &allocation_ops.header;
@@ -1211,7 +1236,7 @@ static const IfsFsModuleApiV2 api={
         |IFS_FS_PROFILE_FREESTANDING|IFS_FS_PROFILE_FIRMWARE
 #endif
         ,
-    .group_mask=IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME)|
+    .group_mask=IFS_FS_GROUP_BIT(IFS_FS_GROUP_METADATA)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME)|
                 IFS_FS_GROUP_BIT(IFS_FS_GROUP_DEFRAG)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_ALLOCATION)|
                 IFS_FS_GROUP_BIT(IFS_FS_GROUP_FORMAT_PROFILE),.query_group=group};
 __attribute__((visibility("default")))
