@@ -68,8 +68,9 @@ static uint32_t namelen(const uint8_t *p,uint32_t max)
 typedef struct { uint32_t data,total,maxino; uint64_t bytes; } Geometry;
 typedef struct { uint32_t ino,type,first,last,size,links; } Node;
 typedef struct {
-    uint32_t inode,slot;
+    uint32_t inode,slot,kind;
     uint8_t old_inode[I],new_inode[I],old_dir[D],new_dir[D];
+    uint8_t old_super[8],new_super[8];
     uint64_t digest;
 } Intent;
 typedef struct { uint32_t ino,from,to,count; } Step;
@@ -295,8 +296,11 @@ static void encode_journal(uint8_t raw[B],const Geometry *g,const Intent *j)
         copy(p+28,j->old_inode,I);copy(p+92,j->new_inode,I);
         copy(p+156,j->old_dir,D);copy(p+172,j->new_dir,D);
         put64(p+188,j->digest);
-        put32(raw+12,get32(j->old_inode+4));put32(raw+16,get32(j->new_inode+4));
-        put32(raw+20,get32(j->old_inode+4));put32(raw+24,get32(j->new_inode+4));
+        put32(p+196,j->kind);copy(p+200,j->old_super,8);copy(p+208,j->new_super,8);
+        if(!j->kind) {
+            put32(raw+12,get32(j->old_inode+4));put32(raw+16,get32(j->new_inode+4));
+            put32(raw+20,get32(j->old_inode+4));put32(raw+24,get32(j->new_inode+4));
+        }
     } else {
         for(uint32_t i=12u;i<=24u;i+=4u)put32(raw+i,NONE);
     }
@@ -316,13 +320,15 @@ static int external_slot_valid(const IfsFsHostRuntimeV2 *h,const Geometry *g,
         if(rc!=IFS_FS_OK)return rc;
         if(n.first && n.first<=slot && slot<=n.last)return IFS_FS_CORRUPT;
     }
-    const uint8_t *snapshots[2]={j->old_inode,j->new_inode};
-    for(unsigned i=0;i<2;++i) {
-        Node n;
-        int rc=decode(g,j->inode,snapshots[i],&n);
-        if(rc==IFS_FS_NOT_FOUND)continue;
-        if(rc!=IFS_FS_OK)return rc;
-        if(n.first && n.first<=slot && slot<=n.last)return IFS_FS_CORRUPT;
+    if(!j->kind) {
+        const uint8_t *snapshots[2]={j->old_inode,j->new_inode};
+        for(unsigned i=0;i<2;++i) {
+            Node n;
+            int rc=decode(g,j->inode,snapshots[i],&n);
+            if(rc==IFS_FS_NOT_FOUND)continue;
+            if(rc!=IFS_FS_OK)return rc;
+            if(n.first && n.first<=slot && slot<=n.last)return IFS_FS_CORRUPT;
+        }
     }
     return IFS_FS_OK;
 }
@@ -356,9 +362,11 @@ static int decode_journal(const IfsFsHostRuntimeV2 *h,const uint8_t raw[B],const
         zero(j,sizeof *j);j->inode=get32(p+20);j->slot=get32(p+24);
         copy(j->old_inode,p+28,I);copy(j->new_inode,p+92,I);
         copy(j->old_dir,p+156,D);copy(j->new_dir,p+172,D);
-        j->digest=get64(p+188);
-        if(j->inode<ROOT || j->inode>g->maxino ||
-           (j->inode==ROOT && j->slot!=NONE))return IFS_FS_CORRUPT;
+        j->digest=get64(p+188);j->kind=get32(p+196);
+        copy(j->old_super,p+200,8);copy(j->new_super,p+208,8);
+        if(j->kind>2u)return IFS_FS_CORRUPT;
+        if(!j->kind && (j->inode<ROOT || j->inode>g->maxino ||
+           (j->inode==ROOT && j->slot!=NONE)))return IFS_FS_CORRUPT;
         if(from==EXTERNAL_REDO) {
             *state=EXTERNAL_PENDING;
             return external_slot_valid(h,g,j,to);
@@ -461,6 +469,19 @@ static int hash_data(const IfsFsHostRuntimeV2 *h,const Node *n,uint64_t *digest)
  */
 static int replay(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Intent *j)
 {
+    if(j->kind) {
+        uint32_t offset=j->kind==1u?34u:8u;
+        uint32_t bytes=j->kind==1u?6u:4u;
+        uint8_t current[8];
+        int rc=rd(h,offset,current,bytes);if(rc!=IFS_FS_OK)return rc;
+        if(!eq(current,j->old_super,bytes) && !eq(current,j->new_super,bytes))
+            return IFS_FS_CORRUPT;
+        if(!eq(current,j->new_super,bytes)) {
+            rc=durable(h,offset,j->new_super,bytes);
+            if(rc!=IFS_FS_OK)return rc;
+        }
+        return write_journal(h,g,NULL);
+    }
     uint8_t raw[I],dir[D];Node old,newnode,root;
     int rc=rd(h,inode_at(j->inode),raw,I);if(rc!=IFS_FS_OK)return rc;
     if(!eq(raw,j->old_inode,I) && !eq(raw,j->new_inode,I))return IFS_FS_CORRUPT;
@@ -530,9 +551,12 @@ static int refresh(void)
 }
 static int commit(Intent *j)
 {
-    Node n;int rc=decode(&s.g,j->inode,j->new_inode,&n);
-    if(rc==IFS_FS_OK){rc=hash_data(&s.h,&n,&j->digest);if(rc!=IFS_FS_OK)return rc;}
-    else if(rc!=IFS_FS_NOT_FOUND)return rc;
+    int rc=IFS_FS_OK;
+    if(!j->kind) {
+        Node n;rc=decode(&s.g,j->inode,j->new_inode,&n);
+        if(rc==IFS_FS_OK){rc=hash_data(&s.h,&n,&j->digest);if(rc!=IFS_FS_OK)return rc;}
+        else if(rc!=IFS_FS_NOT_FOUND)return rc;
+    }
     unsigned clean=s.journal;
     s.journal=PROVIDER_PENDING;
     rc=write_journal(&s.h,&s.g,j);
@@ -1151,6 +1175,18 @@ static int label_impl(void *v,char *label,uint32_t cap,uint32_t *n)
     if(!label || cap<=len)return IFS_FS_NO_SPACE;
     copy(label,raw+34,len);label[len]=0;*n=len;return IFS_FS_OK;
 }
+static int set_label_impl(void *v,const char *label)
+{
+    int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
+    if(!label)return IFS_FS_INVALID;
+    uint32_t len=0;while(len<=6u && label[len])++len;
+    if(len>6u)return IFS_FS_INVALID;
+    uint8_t raw[B];rc=rd(&s.h,0,raw,B);if(rc!=IFS_FS_OK)return rc;
+    Intent intent={.slot=NONE,.kind=1u};
+    copy(intent.old_super,raw+34,6);copy(intent.new_super,label,len);
+    if(eq(intent.old_super,intent.new_super,6))return IFS_FS_OK;
+    return commit(&intent);
+}
 static int check_impl(void *v,uint32_t flags,uint64_t *errors)
 {
     if(!errors)return IFS_FS_INVALID;
@@ -1221,6 +1257,7 @@ WRAP(rename_file,(void *v,const char *a,const char *b),rename_impl(v,a,b))
 WRAP(truncate_file,(void *v,const char *p,uint64_t n),truncate_impl(v,p,n))
 WRAP(query,(void *v,IfsFsVolumeInfoV2 *o),query_impl(v,o))
 WRAP(label,(void *v,char *p,uint32_t cap,uint32_t *n),label_impl(v,p,cap,n))
+WRAP(set_label,(void *v,const char *p),set_label_impl(v,p))
 WRAP(check,(void *v,uint32_t flags,uint64_t *n),check_impl(v,flags,n))
 WRAP(format,(const IfsFsHostRuntimeV2 *h,uint32_t v,const char *p,uint32_t f),format_impl(h,v,p,f))
 WRAP(map,(void *v,const char *p,uint64_t f,IfsFsExtentV2 *o,uint32_t c,uint32_t *n),map_impl(v,p,f,o,c,n))
@@ -1254,9 +1291,10 @@ static const IfsFsCoreOpsV2 core={
     .read=read,.write=write,.create=create,.remove=remove_file,.rename=rename_file,.truncate=truncate_file};
 static const IfsFsVolumeOpsV2 volume={
     .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsVolumeOpsV2),IFS_FS_GROUP_VOLUME,0,
-        IFS_FS_VOLUME_QUERY|IFS_FS_VOLUME_LABEL_GET|IFS_FS_VOLUME_SYNC|
+        IFS_FS_VOLUME_QUERY|IFS_FS_VOLUME_LABEL_GET|IFS_FS_VOLUME_LABEL_SET|IFS_FS_VOLUME_SYNC|
         IFS_FS_VOLUME_FORMAT|IFS_FS_VOLUME_CHECK},
-    .query=query,.label=label,.sync=sync_volume,.format=format,.check=check};
+    .query=query,.label=label,.set_label=set_label,.sync=sync_volume,
+    .format=format,.check=check};
 static const IfsFsAllocationOpsV2 allocation_ops={
     .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsAllocationOpsV2),IFS_FS_GROUP_ALLOCATION,0,IFS_FS_ALLOCATION_MAP},
     .map=allocation};
