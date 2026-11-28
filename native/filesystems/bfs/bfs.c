@@ -777,13 +777,15 @@ static int metadata_set_impl(void *v,const char *path,const IfsFsMetadataV2 *met
     if(metadata->mask&IFS_FS_METADATA_GROUP)put32(intent.new_inode+28,metadata->group);
     return commit(&intent);
 }
-static void new_extent(uint8_t raw[I],uint32_t start,uint32_t size)
+static void set_extent(uint8_t raw[I],uint32_t start,uint32_t size,uint32_t count)
 {
     put32(raw+4,start);
-    put32(raw+8,size?start+(size-1u)/B:0u);
+    put32(raw+8,size?start+count-1u:0u);
     put32(raw+12,size?(uint32_t)((uint64_t)start*B+size-1u):NONE);
     put32(raw+40,timestamp());put32(raw+44,timestamp());
 }
+static void new_extent(uint8_t raw[I],uint32_t start,uint32_t size)
+{ set_extent(raw,start,size,size?(size-1u)/B+1u:0u); }
 static int load_map(uint8_t **map)
 {
     Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
@@ -798,6 +800,24 @@ static int copy_payload(const Node *f,uint32_t target)
     while(at<f->size) {
         if(cancelled(&s.h))return IFS_FS_BUSY;
         uint32_t take=f->size-at<sizeof data?(uint32_t)(f->size-at):sizeof data;
+        int rc=rd(&s.h,(uint64_t)f->first*B+at,data,take);
+        if(rc==IFS_FS_OK)rc=wr(&s.h,(uint64_t)target*B+at,data,take);
+        if(rc==IFS_FS_OK)rc=rd(&s.h,(uint64_t)target*B+at,verify,take);
+        if(rc!=IFS_FS_OK)return rc;
+        if(!eq(data,verify,take))return IFS_FS_CORRUPT;
+        at+=take;
+    }
+    return IFS_FS_OK;
+}
+/* Relocation preserves every natively allocated block, including a valid
+ * preallocated tail beyond end-of-file. That tail is not visible file data,
+ * but silently discarding its allocation would change foreign BFS media. */
+static int copy_extent(const Node *f,uint32_t target,uint32_t count)
+{
+    uint8_t data[4096],verify[4096];uint64_t at=0,bytes=(uint64_t)count*B;
+    while(at<bytes) {
+        if(cancelled(&s.h))return IFS_FS_BUSY;
+        uint32_t take=bytes-at<sizeof data?(uint32_t)(bytes-at):sizeof data;
         int rc=rd(&s.h,(uint64_t)f->first*B+at,data,take);
         if(rc==IFS_FS_OK)rc=wr(&s.h,(uint64_t)target*B+at,data,take);
         if(rc==IFS_FS_OK)rc=rd(&s.h,(uint64_t)target*B+at,verify,take);
@@ -1095,7 +1115,6 @@ static int plan_impl(void *v,const char *path,uint32_t policy,void **out)
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     if(!path || (policy!=0u && policy!=10u))return IFS_FS_INVALID;
     if(s.plan || s.plan_generation==UINTPTR_MAX)return IFS_FS_BUSY;
-    if(s.root.first!=s.g.data)return IFS_FS_UNSUPPORTED;
     Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
     Plan *p=s.h.allocate(s.h.context,sizeof *p);uint8_t *map=NULL;
     if(!nodes || !p){rc=IFS_FS_NO_MEMORY;goto done;}
@@ -1110,15 +1129,14 @@ static int plan_impl(void *v,const char *path,uint32_t policy,void **out)
         selected=n.ino;
     }
     uint32_t order[MAXINO],nfiles=0;
-    for(uint32_t ino=ROOT+1u;ino<=s.g.maxino;++ino) {
+    for(uint32_t ino=ROOT;ino<=s.g.maxino;++ino) {
         Node *n=&nodes[ino];
         if(!n->ino || !n->size || (selected && selected!=ino))continue;
-        if(blocks(n)!=(n->size-1u)/B+1u){rc=IFS_FS_UNSUPPORTED;goto done;}
         uint32_t j=nfiles++;
         while(j && nodes[order[j-1u]].first>n->first){order[j]=order[j-1u];--j;}
         order[j]=ino;
     }
-    uint32_t cursor=s.root.last+1u;
+    uint32_t cursor=s.g.data;
     for(uint32_t i=0;i<nfiles;++i) {
         if(cancelled(&s.h)){rc=IFS_FS_BUSY;goto done;}
         Node *n=&nodes[order[i]];uint32_t count=blocks(n),target=n->first;
@@ -1181,11 +1199,11 @@ static int execute_impl(void *v,void *token,uint64_t *moved)
         int free=range_free(&s.g,map,step->to,step->count);
         s.h.release(s.h.context,map);
         if(!free)return IFS_FS_CORRUPT;
-        rc=copy_payload(&f,step->to);
+        rc=copy_extent(&f,step->to,step->count);
         if(rc==IFS_FS_OK)rc=barrier(&s.h);
         if(rc!=IFS_FS_OK)return rc;
         j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
-        new_extent(j.new_inode,step->to,f.size);
+        set_extent(j.new_inode,step->to,f.size,step->count);
         rc=commit(&j);if(rc!=IFS_FS_OK)return rc;
         *moved+=f.size;
     }
