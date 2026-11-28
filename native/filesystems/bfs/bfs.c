@@ -79,11 +79,16 @@ typedef struct {
     uint32_t steps,files,policy,executed;
     Step step[2u*MAXINO];Expected expected[MAXINO];
 } Plan;
+typedef struct OpenState {
+    uintptr_t token;
+    uint32_t inode,flags,next_entry,directory;
+    struct OpenState *next;
+} OpenState;
 typedef struct {
     IfsFsHostRuntimeV2 h;Geometry g;Node root;
     uintptr_t token,plan_token,plan_generation;
     unsigned journal;uint64_t recovered,free_blocks;
-    Plan *plan;
+    Plan *plan;OpenState *open;
 } Session;
 typedef struct SessionRecord {
     Session value;
@@ -92,6 +97,7 @@ typedef struct SessionRecord {
 static Session *current;
 static SessionRecord *sessions;
 static uintptr_t mount_generation;
+static uintptr_t handle_generation;
 #define s (*current)
 static atomic_flag gate=ATOMIC_FLAG_INIT;
 static int enter(void)
@@ -104,6 +110,12 @@ static SessionRecord *find_session(void *v)
 {
     for(SessionRecord *record=sessions;record;record=record->next)
         if(record->value.token==(uintptr_t)v)return record;
+    return NULL;
+}
+static OpenState *find_open(void *token,uint32_t directory)
+{
+    for(OpenState *state=s.open;state;state=state->next)
+        if(state->token==(uintptr_t)token && state->directory==directory)return state;
     return NULL;
 }
 static int cancelled(const IfsFsHostRuntimeV2 *h)
@@ -643,6 +655,7 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
 static int unmount_impl(void *v)
 {
     if(!live(v))return IFS_FS_INVALID;
+    if(s.open)return IFS_FS_BUSY;
     drop_plan();s.token=0;zero(&s.h,sizeof s.h);return IFS_FS_OK;
 }
 static int usable(void *v)
@@ -904,6 +917,9 @@ static int remove_impl(void *v,const char *path)
     Intent j={0};Node f;
     rc=lookup(&s.h,&s.g,&s.root,path,&f,&j.slot,j.old_inode);
     if(rc!=IFS_FS_OK)return rc;
+    if(f.links==1u)
+        for(OpenState *state=s.open;state;state=state->next)
+            if(!state->directory && state->inode==f.ino)return IFS_FS_BUSY;
     j.inode=f.ino;
     rc=rd(&s.h,dir_at(&s.root,j.slot),j.old_dir,D);if(rc!=IFS_FS_OK)return rc;
     if(f.links>1u){
@@ -931,14 +947,26 @@ static int rename_impl(void *v,const char *oldpath,const char *newpath)
 /* Ordinary overwrite uses copy-on-write. Appending into the existing
  * extent is safe only when every newly required block is unowned.
  * The old logical payload is never overwritten before journal commit. */
-static int write_impl(void *v,const char *path,uint64_t at,const void *p,
-                      uint32_t n,int zeros)
+static int zero_payload(uint32_t target,uint64_t at,uint32_t length)
+{
+    uint8_t buffer[4096]={0};
+    while(length) {
+        if(cancelled(&s.h))return IFS_FS_BUSY;
+        uint32_t take=length<sizeof buffer?length:sizeof buffer;
+        int rc=wr(&s.h,(uint64_t)target*B+at,buffer,take);
+        if(rc!=IFS_FS_OK)return rc;
+        length-=take;at+=take;
+    }
+    return IFS_FS_OK;
+}
+static int write_inode(void *v,uint32_t inode,uint64_t at,const void *p,
+                       uint32_t n,int zeros)
 {
     int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
     Node f;Intent j={0};j.slot=NONE;
-    rc=lookup(&s.h,&s.g,&s.root,path,&f,NULL,j.old_inode);
+    rc=node_read(&s.h,&s.g,inode,&f,j.old_inode);
     if(rc!=IFS_FS_OK)return rc;
-    if(f.type!=1u || (!p && n && !zeros) || at>f.size || at>UINT32_MAX-n)
+    if(f.type!=1u || (!p && n && !zeros) || at>UINT32_MAX-n)
         return IFS_FS_INVALID;
     if(!n)return IFS_FS_OK;
     uint32_t end=(uint32_t)(at+n),size=end>f.size?end:f.size;
@@ -953,35 +981,47 @@ static int write_impl(void *v,const char *path,uint64_t at,const void *p,
     if(!target)return IFS_FS_NO_SPACE;
     if((uint64_t)target*B+size-1u>UINT32_MAX)return IFS_FS_NO_SPACE;
     if(f.first && target!=f.first){rc=copy_payload(&f,target);if(rc!=IFS_FS_OK)return rc;}
-    if(zeros) {
-        uint8_t buf[4096]={0};uint32_t left=n;uint64_t pos=at;
-        while(left) {
-            if(cancelled(&s.h))return IFS_FS_BUSY;
-            uint32_t take=left<sizeof buf?left:sizeof buf;
-            rc=wr(&s.h,(uint64_t)target*B+pos,buf,take);
-            if(rc!=IFS_FS_OK)return rc;
-            left-=take;pos+=take;
-        }
-    } else {
+    if(at>f.size) {
+        rc=zero_payload(target,f.size,(uint32_t)(at-f.size));
+        if(rc!=IFS_FS_OK)return rc;
+    }
+    if(zeros)rc=zero_payload(target,at,n);
+    else {
         rc=wr(&s.h,(uint64_t)target*B+at,p,n);if(rc!=IFS_FS_OK)return rc;
     }
+    if(rc!=IFS_FS_OK)return rc;
     rc=barrier(&s.h);if(rc!=IFS_FS_OK)return rc;
     j.inode=f.ino;copy(j.new_inode,j.old_inode,I);new_extent(j.new_inode,target,size);
     return commit(&j);
 }
-static int truncate_impl(void *v,const char *path,uint64_t bytes)
+static int write_impl(void *v,const char *path,uint64_t at,const void *p,
+                      uint32_t n,int zeros)
+{
+    int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
+    Node file;uint8_t raw[I];
+    rc=lookup(&s.h,&s.g,&s.root,path,&file,NULL,raw);
+    return rc==IFS_FS_OK?write_inode(v,file.ino,at,p,n,zeros):rc;
+}
+static int truncate_inode(void *v,uint32_t inode,uint64_t bytes)
 {
     int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
     if(bytes>UINT32_MAX)return IFS_FS_INVALID;
     Node f;Intent j={0};j.slot=NONE;
-    rc=lookup(&s.h,&s.g,&s.root,path,&f,NULL,j.old_inode);
+    rc=node_read(&s.h,&s.g,inode,&f,j.old_inode);
     if(rc!=IFS_FS_OK)return rc;
     if(f.type!=1u)return IFS_FS_INVALID;
     if(bytes==f.size)return IFS_FS_OK;
-    if(bytes>f.size)return write_impl(v,path,f.size,NULL,(uint32_t)(bytes-f.size),1);
+    if(bytes>f.size)return write_inode(v,inode,f.size,NULL,(uint32_t)(bytes-f.size),1);
     j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
     new_extent(j.new_inode,bytes?f.first:0u,(uint32_t)bytes);
     return commit(&j);
+}
+static int truncate_impl(void *v,const char *path,uint64_t bytes)
+{
+    int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
+    Node file;uint8_t raw[I];
+    rc=lookup(&s.h,&s.g,&s.root,path,&file,NULL,raw);
+    return rc==IFS_FS_OK?truncate_inode(v,file.ino,bytes):rc;
 }
 static int map_impl(void *v,const char *path,uint64_t first,IfsFsExtentV2 *out,
                     uint32_t cap,uint32_t *written)
@@ -1290,6 +1330,116 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,
     uint32_t observed=0;
     return probe_impl(h,&observed)==IFS_FS_OK && observed==1u?IFS_FS_OK:IFS_FS_CORRUPT;
 }
+static int open_state(uint32_t inode,uint32_t flags,uint32_t directory,void **out)
+{
+    if(!out)return IFS_FS_INVALID;
+    *out=NULL;
+    if(handle_generation==UINTPTR_MAX)return IFS_FS_NO_SPACE;
+    OpenState *state=s.h.allocate(s.h.context,sizeof *state);
+    if(!state)return IFS_FS_NO_MEMORY;
+    *state=(OpenState){.token=++handle_generation,.inode=inode,.flags=flags,
+                       .directory=directory,.next=s.open};
+    s.open=state;*out=(void *)state->token;
+    return IFS_FS_OK;
+}
+static int open_impl(void *v,const char *path,uint32_t flags,void **out)
+{
+    int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
+    if(!ifs_fs_open_flags_valid(flags) || !out)return IFS_FS_INVALID;
+    if((flags&IFS_FS_OPEN_WRITE) && !writable(&s.h))return IFS_FS_ACCESS;
+    Node file;uint8_t raw[I];
+    rc=lookup(&s.h,&s.g,&s.root,path,&file,NULL,raw);
+    if(rc==IFS_FS_OK && (flags&(IFS_FS_OPEN_CREATE|IFS_FS_OPEN_EXCLUSIVE))==
+                         (IFS_FS_OPEN_CREATE|IFS_FS_OPEN_EXCLUSIVE))
+        return IFS_FS_EXISTS;
+    if(rc==IFS_FS_NOT_FOUND && (flags&IFS_FS_OPEN_CREATE)) {
+        rc=create_impl(v,path,IFS_FS_ENTRY_FILE);
+        if(rc==IFS_FS_OK)rc=lookup(&s.h,&s.g,&s.root,path,&file,NULL,raw);
+    }
+    if(rc!=IFS_FS_OK)return rc;
+    if(file.type!=1u)return IFS_FS_INVALID;
+    if(flags&IFS_FS_OPEN_TRUNCATE) {
+        rc=truncate_inode(v,file.ino,0);
+        if(rc!=IFS_FS_OK)return rc;
+    }
+    return open_state(file.ino,flags,0,out);
+}
+static int close_state(void *token,uint32_t directory)
+{
+    OpenState **link=&s.open;
+    while(*link && ((*link)->token!=(uintptr_t)token ||
+                    (*link)->directory!=directory))link=&(*link)->next;
+    if(!*link)return IFS_FS_INVALID;
+    OpenState *state=*link;*link=state->next;
+    s.h.release(s.h.context,state);
+    return IFS_FS_OK;
+}
+static int pread_impl(void *v,void *token,uint64_t offset,void *destination,
+                      uint32_t capacity,uint32_t *read_bytes)
+{
+    if(!read_bytes)return IFS_FS_INVALID;
+    *read_bytes=0;
+    int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
+    OpenState *state=find_open(token,0);
+    if(!state || !(state->flags&IFS_FS_OPEN_READ) || (!destination && capacity))
+        return IFS_FS_INVALID;
+    Node file;uint8_t raw[I];rc=node_read(&s.h,&s.g,state->inode,&file,raw);
+    if(rc!=IFS_FS_OK)return rc;
+    if(offset>=file.size)return IFS_FS_OK;
+    uint32_t count=capacity;
+    if(count>file.size-offset)count=(uint32_t)(file.size-offset);
+    rc=count?rd(&s.h,(uint64_t)file.first*B+offset,destination,count):IFS_FS_OK;
+    if(rc==IFS_FS_OK)*read_bytes=count;
+    return rc;
+}
+static int pwrite_impl(void *v,void *token,uint64_t offset,const void *source,
+                       uint32_t length,uint32_t *written_bytes)
+{
+    if(!written_bytes)return IFS_FS_INVALID;
+    *written_bytes=0;
+    OpenState *state=find_open(token,0);
+    if(!state || !(state->flags&IFS_FS_OPEN_WRITE))return IFS_FS_ACCESS;
+    int rc=write_inode(v,state->inode,offset,source,length,0);
+    if(rc==IFS_FS_OK)*written_bytes=length;
+    return rc;
+}
+static int handle_resize_impl(void *v,void *token,uint64_t length)
+{
+    OpenState *state=find_open(token,0);
+    if(!state || !(state->flags&IFS_FS_OPEN_WRITE))return IFS_FS_ACCESS;
+    return truncate_inode(v,state->inode,length);
+}
+static int handle_sync_impl(void *v,void *token,uint32_t flags)
+{
+    if(flags&~IFS_FS_SYNC_ALL)return IFS_FS_INVALID;
+    OpenState *state=find_open(token,0);
+    if(!state)return IFS_FS_INVALID;
+    int rc=usable(v);
+    return rc==IFS_FS_OK && (state->flags&IFS_FS_OPEN_WRITE)?barrier(&s.h):rc;
+}
+static int open_dir_impl(void *v,const char *path,void **out)
+{
+    int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
+    if(!root_path(path))return IFS_FS_NOT_FOUND;
+    return open_state(ROOT,IFS_FS_OPEN_READ,1,out);
+}
+static int next_dir_impl(void *v,void *token,IfsFsEntryV2 *out)
+{
+    int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
+    OpenState *state=find_open(token,1);
+    if(!state)return IFS_FS_INVALID;
+    while(state->next_entry<s.root.size/D) {
+        uint8_t entry_raw[D],inode_raw[I];
+        rc=rd(&s.h,dir_at(&s.root,state->next_entry++),entry_raw,D);
+        if(rc!=IFS_FS_OK)return rc;
+        uint32_t inode=get16(entry_raw);
+        if(!inode || inode==ROOT)continue;
+        Node node;rc=node_read(&s.h,&s.g,inode,&node,inode_raw);
+        return rc==IFS_FS_OK?
+            entry(&node,entry_raw+2,namelen(entry_raw+2,MAXNAME),out):rc;
+    }
+    return IFS_FS_END;
+}
 
 /* All exported callbacks share the same non-reentrant operation gate.
  * The Common host is the sole authority for bounded physical I/O. */
@@ -1353,6 +1503,17 @@ WRAP_VOLUME(plan,(void *v,const char *p,uint32_t policy,void **o),plan_impl(v,p,
 WRAP_VOLUME(execute,(void *v,void *p,uint64_t *n),execute_impl(v,p,n))
 WRAP_VOLUME(verify,(void *v,void *p),verify_impl(v,p))
 WRAP_VOLUME(recover,(void *v,uint32_t flags,uint64_t *n),recover_impl(v,flags,n))
+WRAP_VOLUME(open_file,(void *v,const char *p,uint32_t f,void **o),open_impl(v,p,f,o))
+WRAP_VOLUME(close_file,(void *v,void *p),close_state(p,0))
+WRAP_VOLUME(pread_file,(void *v,void *p,uint64_t o,void *d,uint32_t c,uint32_t *n),
+            pread_impl(v,p,o,d,c,n))
+WRAP_VOLUME(pwrite_file,(void *v,void *p,uint64_t o,const void *d,uint32_t n,uint32_t *w),
+            pwrite_impl(v,p,o,d,n,w))
+WRAP_VOLUME(resize_file,(void *v,void *p,uint64_t n),handle_resize_impl(v,p,n))
+WRAP_VOLUME(sync_file,(void *v,void *p,uint32_t f),handle_sync_impl(v,p,f))
+WRAP_VOLUME(open_directory,(void *v,const char *p,void **o),open_dir_impl(v,p,o))
+WRAP_VOLUME(next_directory,(void *v,void *p,IfsFsEntryV2 *o),next_dir_impl(v,p,o))
+WRAP_VOLUME(close_directory,(void *v,void *p),close_state(p,1))
 static int sync_volume_impl(void *v)
 {
     int rc=usable(v);
@@ -1374,6 +1535,13 @@ static const IfsFsMetadataOpsV2 metadata={
         IFS_FS_META_SET_MODE|IFS_FS_META_HARDLINK},
     .get=metadata_get,.set=metadata_set,
     .hardlink=hardlink
+};
+static const IfsFsHandlesV2 handles={
+    .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsHandlesV2),IFS_FS_GROUP_HANDLES,0,
+        IFS_FS_HANDLE_ALL},
+    .open=open_file,.close=close_file,.pread=pread_file,.pwrite=pwrite_file,
+    .resize=resize_file,.sync=sync_file,.open_dir=open_directory,
+    .next_dir=next_directory,.close_dir=close_directory
 };
 static const IfsFsCoreOpsV2 core={
     .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsCoreOpsV2),IFS_FS_GROUP_CORE,0,IFS_FS_CORE_ALL},
@@ -1416,6 +1584,7 @@ static const IfsFsFormatProfileOpsV2 format_profile_ops={
 static const IfsFsGroupHeaderV2 *group(uint32_t id,uint32_t min,uint32_t max)
 {
     if(min>IFS_FS_GROUP_ABI_V2 || max<IFS_FS_GROUP_ABI_V2)return NULL;
+    if(id==IFS_FS_GROUP_HANDLES)return &handles.header;
     if(id==IFS_FS_GROUP_CORE)return &core.header;
     if(id==IFS_FS_GROUP_METADATA)return &metadata.header;
     if(id==IFS_FS_GROUP_VOLUME)return &volume.header;
@@ -1432,7 +1601,8 @@ static const IfsFsModuleApiV2 api={
         |IFS_FS_PROFILE_FREESTANDING|IFS_FS_PROFILE_FIRMWARE
 #endif
         ,
-    .group_mask=IFS_FS_GROUP_BIT(IFS_FS_GROUP_METADATA)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME)|
+    .group_mask=IFS_FS_GROUP_BIT(IFS_FS_GROUP_HANDLES)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_METADATA)|
+                IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME)|
                 IFS_FS_GROUP_BIT(IFS_FS_GROUP_DEFRAG)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_ALLOCATION)|
                 IFS_FS_GROUP_BIT(IFS_FS_GROUP_FORMAT_PROFILE),.query_group=group};
 __attribute__((visibility("default")))
