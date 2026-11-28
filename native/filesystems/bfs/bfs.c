@@ -357,7 +357,8 @@ static int decode_journal(const IfsFsHostRuntimeV2 *h,const uint8_t raw[B],const
         copy(j->old_inode,p+28,I);copy(j->new_inode,p+92,I);
         copy(j->old_dir,p+156,D);copy(j->new_dir,p+172,D);
         j->digest=get64(p+188);
-        if(j->inode<=ROOT || j->inode>g->maxino)return IFS_FS_CORRUPT;
+        if(j->inode<ROOT || j->inode>g->maxino ||
+           (j->inode==ROOT && j->slot!=NONE))return IFS_FS_CORRUPT;
         if(from==EXTERNAL_REDO) {
             *state=EXTERNAL_PENDING;
             return external_slot_valid(h,g,j,to);
@@ -468,6 +469,8 @@ static int replay(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Intent *j)
     rc=decode(g,j->inode,j->new_inode,&newnode);
     if(rc!=IFS_FS_OK && rc!=IFS_FS_NOT_FOUND)return rc;
     if(!old.ino && !newnode.ino)return IFS_FS_CORRUPT;
+    if(j->inode==ROOT && (old.ino!=ROOT || newnode.ino!=ROOT || j->slot!=NONE))
+        return IFS_FS_CORRUPT;
     if(newnode.ino) {
         for(uint32_t ino=ROOT;ino<=g->maxino;++ino) {
             if(ino==j->inode)continue;
@@ -652,6 +655,80 @@ static void new_extent(uint8_t raw[I],uint32_t start,uint32_t size)
     put32(raw+12,size?(uint32_t)((uint64_t)start*B+size-1u):NONE);
     put32(raw+40,timestamp());put32(raw+44,timestamp());
 }
+static int load_map(uint8_t **map)
+{
+    Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
+    if(!nodes)return IFS_FS_NO_MEMORY;
+    uint64_t free_count=0;
+    int rc=scan(&s.h,&s.g,nodes,map,&free_count);
+    s.h.release(s.h.context,nodes);return rc;
+}
+static int copy_payload(const Node *f,uint32_t target)
+{
+    uint8_t data[4096],verify[4096];uint64_t at=0;
+    while(at<f->size) {
+        if(cancelled(&s.h))return IFS_FS_BUSY;
+        uint32_t take=f->size-at<sizeof data?(uint32_t)(f->size-at):sizeof data;
+        int rc=rd(&s.h,(uint64_t)f->first*B+at,data,take);
+        if(rc==IFS_FS_OK)rc=wr(&s.h,(uint64_t)target*B+at,data,take);
+        if(rc==IFS_FS_OK)rc=rd(&s.h,(uint64_t)target*B+at,verify,take);
+        if(rc!=IFS_FS_OK)return rc;
+        if(!eq(data,verify,take))return IFS_FS_CORRUPT;
+        at+=take;
+    }
+    return IFS_FS_OK;
+}
+/* A native root inode can reserve more blocks than its visible directory.
+ * Publish an empty entry before linking a new file. After interruption either
+ * the original namespace or the same namespace with one reusable slot exists.
+ * If the root must move, its complete contents are staged on a disjoint run. */
+static int directory_slot(Intent *entry)
+{
+    uint32_t visible=s.root.size/D;
+    for(uint32_t i=0;i<visible;++i) {
+        if(cancelled(&s.h))return IFS_FS_BUSY;
+        int rc=rd(&s.h,dir_at(&s.root,i),entry->old_dir,D);
+        if(rc!=IFS_FS_OK)return rc;
+        if(!get16(entry->old_dir)){entry->slot=i;return IFS_FS_OK;}
+    }
+    if(visible>=DIR_LIMIT || s.root.size>UINT32_MAX-D)return IFS_FS_NO_SPACE;
+    Intent growth={.inode=ROOT,.slot=NONE};
+    Node root;
+    int rc=node_read(&s.h,&s.g,ROOT,&root,growth.old_inode);
+    if(rc!=IFS_FS_OK)return rc;
+    uint32_t size=root.size+D, capacity=blocks(&root), first=root.first;
+    uint32_t required=(size-1u)/B+1u;
+    if(required>capacity) {
+        uint8_t *map=NULL;
+        rc=load_map(&map);
+        if(rc!=IFS_FS_OK)return rc;
+        if(!range_free(&s.g,map,root.last+1u,required-capacity))
+            first=find_run(&s.g,map,s.g.data,required);
+        s.h.release(s.h.context,map);
+        if(!first)return IFS_FS_NO_SPACE;
+        capacity=required;
+    }
+    if(first!=root.first) {
+        rc=copy_payload(&root,first);
+        if(rc!=IFS_FS_OK)return rc;
+    }
+    uint64_t end=(uint64_t)first*B+size-1u;
+    if(end>UINT32_MAX)return IFS_FS_NO_SPACE;
+    zero(entry->old_dir,D);
+    rc=durable(&s.h,end+1u-D,entry->old_dir,D);
+    if(rc!=IFS_FS_OK)return rc;
+    copy(growth.new_inode,growth.old_inode,I);
+    put32(growth.new_inode+4,first);
+    put32(growth.new_inode+8,first+capacity-1u);
+    put32(growth.new_inode+12,(uint32_t)end);
+    if(s.h.realtime_ns) {
+        uint32_t now=timestamp();
+        put32(growth.new_inode+40,now);put32(growth.new_inode+44,now);
+    }
+    rc=commit(&growth);
+    if(rc==IFS_FS_OK)entry->slot=visible;
+    return rc;
+}
 static int create_impl(void *v,const char *path,uint32_t type)
 {
     int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
@@ -668,11 +745,7 @@ static int create_impl(void *v,const char *path,uint32_t type)
         if(!get16(j.old_inode)){j.inode=i;break;}
     }
     if(!j.inode)return IFS_FS_NO_SPACE;
-    for(uint32_t i=0;i<s.root.size/D;++i) {
-        rc=rd(&s.h,dir_at(&s.root,i),j.old_dir,D);if(rc!=IFS_FS_OK)return rc;
-        if(!get16(j.old_dir)){j.slot=i;break;}
-    }
-    if(j.slot==NONE)return IFS_FS_NO_SPACE;
+    rc=directory_slot(&j);if(rc!=IFS_FS_OK)return rc;
     put16(j.new_inode,j.inode);put32(j.new_inode+16,1u);
     put32(j.new_inode+20,0100644u);put32(j.new_inode+32,1u);
     new_extent(j.new_inode,0,0);
@@ -717,29 +790,6 @@ static int rename_impl(void *v,const char *oldpath,const char *newpath)
     for(uint32_t i=0u;i<MAXNAME;++i)
         j.new_dir[2u+i]=i<len?name[i]:0u;
     return commit(&j);
-}
-static int load_map(uint8_t **map)
-{
-    Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
-    if(!nodes)return IFS_FS_NO_MEMORY;
-    uint64_t free_count=0;
-    int rc=scan(&s.h,&s.g,nodes,map,&free_count);
-    s.h.release(s.h.context,nodes);return rc;
-}
-static int copy_payload(const Node *f,uint32_t target)
-{
-    uint8_t data[4096],verify[4096];uint64_t at=0;
-    while(at<f->size) {
-        if(cancelled(&s.h))return IFS_FS_BUSY;
-        uint32_t take=f->size-at<sizeof data?(uint32_t)(f->size-at):sizeof data;
-        int rc=rd(&s.h,(uint64_t)f->first*B+at,data,take);
-        if(rc==IFS_FS_OK)rc=wr(&s.h,(uint64_t)target*B+at,data,take);
-        if(rc==IFS_FS_OK)rc=rd(&s.h,(uint64_t)target*B+at,verify,take);
-        if(rc!=IFS_FS_OK)return rc;
-        if(!eq(data,verify,take))return IFS_FS_CORRUPT;
-        at+=take;
-    }
-    return IFS_FS_OK;
 }
 /* Ordinary overwrite uses copy-on-write. Appending into the existing
  * extent is safe only when every newly required block is unowned.
