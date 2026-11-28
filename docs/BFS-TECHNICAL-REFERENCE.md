@@ -1,6 +1,6 @@
 # BFS: technical reference
 
-Source implementation revision: `9ba7a3ceaa06fc93b919a49595d3cb6f0527966a`.
+Source implementation baseline: `1202d250b6fa071c812be67305bac30b10cafb40`.
 
 ## Historical scope and design rationale
 
@@ -8,7 +8,7 @@ The SCO/UnixWare Boot File System is a small, flat, contiguous-allocation disk f
 
 ## Physical layout and volume bounds
 
-BFS uses little-endian numeric fields, fixed 512-byte filesystem blocks, a superblock at byte zero, and a fixed array of 64-byte inode slots beginning at byte 512. The data region follows the inode table; the root directory is an ordinary allocated contiguous extent with inode number 2. Interpret all offsets relative to the partition. Validate the total declared length against the host length; do not round up partial final sectors or read unallocated bytes as data. A magic match alone does not establish that the inode table and root directory are valid. A host transfer unit may differ from the on-disk format unit; the provider restricts its writable profile to 512-byte logical host sectors.
+BFS uses little-endian numeric fields, fixed 512-byte filesystem blocks, a superblock at byte zero, and a fixed array of 64-byte inode slots beginning at byte 512. The data region follows the inode table; the root directory is an ordinary allocated contiguous extent with inode number 2. Interpret all offsets relative to the partition. Validate the total declared length against the host length; do not round up partial final filesystem blocks or read unallocated bytes as data. A magic match alone does not establish that the inode table and root directory are valid. A host transfer unit may differ from the 512-byte on-disk unit: canonical Common V2 bounded byte I/O performs the necessary read-modify-write on a larger logical host sector while exclusive ownership and durable flush remain mandatory.
 
 ## Superblock field inventory
 
@@ -20,7 +20,7 @@ A 64-byte inode: inode number (16-bit) at 0; unused 16-bit field at 2; start blo
 
 ## File length and exact address arithmetic
 
-For a nonempty inode with start S, last block E and end byte L, allocated blocks are E-S+1, and logical length is L+1-512*S. Require S and E inside the data region, E>=S, and L within allocated range. A normal tightly allocated file has E=floor(L/512); reject or separately interpret excess allocation. File offset p maps to 512*S+p until EOF. Example: S=80, E=82, L=42395 yields 1436 bytes in three blocks; bytes after EOF are not file content. All arithmetic involving L+1 must use at least 64 bits because the end field can be 0xffffffff. Validate the entire inode and extent before reading even a single byte.
+For a nonempty inode with start S, last block E and end byte L, allocated blocks are E-S+1, and logical length is L+1-512*S. Require S and E inside the data region, E>=S, and L within allocated range. A tightly allocated file has E=floor(L/512); a larger valid allocation is preallocated space and must remain owned by that inode. Relocation preserves every allocated block and its bytes, not merely visible data. File offset p maps to 512*S+p until EOF. Example: S=80, E=82, L=42395 yields 1436 bytes in three blocks; bytes after EOF are not file content. All arithmetic involving L+1 must use at least 64 bits because the end field can be 0xffffffff. Validate the entire inode and extent before reading even a single byte.
 
 ## Directory namespace and lookup
 
@@ -36,7 +36,7 @@ Creation needs an unused inode and an unused directory slot. A zero-length file 
 
 ## Infiltrator BFS: current source profile
 
-Source inspected at the main revision preceding this documentation commit: native/filesystems/bfs/bfs.c. The provider exposes Common V2 CORE probe, mount, unmount, stat, directory enumeration, read, write, create, remove, rename and truncate; VOLUME query, label get, sync, format and check; ALLOCATION map; DEFRAG map, plan, execute, verify, recover and release-plan; and a format-profile descriptor. Hosted and freestanding profiles are declared; independent BOOT and physical-media qualification remain separate. Foreign clean BFS volumes can be read; mutations require the recognized Infiltrator journal profile, exclusive durable writable host and 512-byte logical sectors. The current source uses one gated mount session. An exported group is not a guarantee that every operation is available on every medium.
+The provider exposes Common V2 CORE probe, mount, unmount, stat, directory enumeration, read, write, create, remove, rename and truncate; HANDLES file/directory open, create, positional I/O, resize, sync and iteration; METADATA get/set and hard-link creation; VOLUME query, label get/set, sync, resize, check, repair, trim and format; ALLOCATION map; DEFRAG map, plan, execute, verify, recover and release-plan; and a format-profile descriptor. Hosted and freestanding profiles are declared, multiple mounted volumes have independent generation-bound state, and canonical handles prevent final unlink while a file remains open. Original and provider-formatted BFS volumes are writable on an exclusive durable host. The provider preserves foreign superblock padding and uses the host's bounded byte-I/O helpers on logical sectors of 512 bytes or larger. Independent BOOT, physical-media, test and release qualification remain separate.
 
 ## Infiltrator BFS: native formatter
 
@@ -44,11 +44,11 @@ The current formatter uses 512 inode slots, a 16-block root extent and one manda
 
 ## Infiltrator BFS: redo intent record
 
-The project-private journal occupies 224 bytes beginning at superblock offset 64. Relative fields: signature IFSBFS2 plus NUL at 0; data start block at 8; total blocks at 12; pending state at 16; inode number at 20; directory slot at 24; old inode at 28 (64 bytes); new inode at 92 (64); old directory entry at 156 (16); new entry at 172 (16); payload digest at 188 (8); record checksum at 220 (4). All numeric fields are little-endian. Geometry and checksum must match before replay. A pending record also marks the original relocation indicators; the clean record restores them to all-ones. This extension uses original reserved bytes but is not claimed as a normative UnixWare journal.
+The provider redo payload is 224 bytes. Relative fields are: signature IFSBFS2 plus NUL at 0; data start block at 8; total blocks at 12; pending state at 16; inode number at 20; directory slot at 24; old inode at 28 (64 bytes); new inode at 92 (64); old directory entry at 156 (16); new entry at 172 (16); payload digest at 188 (8); operation kind at 196; old and new eight-byte superblock values at 200 and 208; and record checksum at 220. Kind zero is an inode/directory transaction, kind one changes the six-byte label, and kind two changes volume geometry. All numeric fields are little-endian and replay validates geometry, checksum and current old-or-new state. Provider-formatted media store the record at superblock offset 64. On clean foreign media the provider writes a temporary record to a proven-free data block and places only a recoverable locator in native relocation words; opaque reserved superblock padding is never overwritten. This is an Infiltrator recovery extension, not a normative UnixWare journal.
 
 ## Infiltrator BFS: durability and compaction
 
-The implementation copies and flushes destination payload before committing the metadata intent; a pending journal is replayed only on a writable durable host after validation. Its payload digest uses a 64-bit FNV-1a-style hash, not a cryptographic integrity guarantee. The planner orders nonempty files by physical start, simulates exact free ownership and plans moves that preserve whole-file contiguity. Overlapping destinations require safe staging. Growth policy 10 reserves ceil(blocks/10) adjacent free blocks, verified as free after execution; this is free-space layout, not file ownership or a persistent reservation promise. Execute rechecks source and destination, copies, flushes, commits new inode and records movement. Verify checks final range, size and intended free reservation; independent payload comparisons remain necessary.
+The implementation copies and flushes destination extents before committing the metadata intent; a pending record is replayed only on a writable durable host after validation. Its payload digest uses a 64-bit FNV-1a-style hash, not a cryptographic integrity guarantee. The planner orders every nonempty native extent, including a displaced root directory, by physical start; simulates exact ownership; preserves valid preallocation; and compacts without breaking contiguity. Overlapping destinations require safe staging. Growth policy 10 leaves ceil(blocks/10) adjacent free blocks, verified after execution; this is free-space layout, not file ownership or a persistent reservation promise. Execute rechecks source and destination, copies and reads back the complete allocation, flushes, commits the inode, and records movement. Verify checks final range, size, allocation and intended free reservation; independent payload comparisons remain part of later qualification.
 
 ## Implementation and qualification boundary
 
@@ -56,7 +56,7 @@ Common V2 is the independent provider's sole public interface: https://github.co
 
 ## Interoperability and engineering acceptance
 
-Original source references: Linux BFS disk layout https://codebrowser.dev/linux/linux/include/uapi/linux/bfs_fs.h.html ; independent reader https://github.com/torvalds/linux/tree/v6.12/fs/bfs ; util-linux mkfs.bfs. Test independently created foreign images, empty and full-width names, final 32-bit byte boundary, partial inode table, overlapping files, invalid root aliases, orphaned inodes, dirty foreign relocation state, fragmented free space, growth with and without adjacent capacity, exhausted inode and directory slots, stale plans, cancellation and every journal interruption. Compare payload bytes and raw-image hashes; do not write foreign media through the private journal profile. Project workflow builds portable and native provider and packages preview/Filesystem-BFS.pdf; exact release and boot qualification must be checked separately.
+Original source references: Linux BFS disk layout https://codebrowser.dev/linux/linux/include/uapi/linux/bfs_fs.h.html ; independent reader https://github.com/torvalds/linux/tree/v6.12/fs/bfs ; util-linux mkfs.bfs. Test independently created foreign images, empty and full-width names, final 32-bit byte boundary, partial inode table, overlapping files, invalid root aliases, orphaned inodes, dirty foreign relocation state, fragmented free space, growth with and without adjacent capacity, exhausted inode and directory slots, stale plans, cancellation and every redo interruption. Compare payload bytes and raw-image hashes, exercise the temporary external redo path, and prove that foreign reserved padding is unchanged. Project workflow builds portable and native provider and packages preview/Filesystem-BFS.pdf; exact release and boot qualification must be checked separately.
 
 Include relocation of the final allocated extent in those tests. The central historical BFS.so reader/overwrite source and Linux run 39921073843 are provenance only, not independent provider qualification.
 

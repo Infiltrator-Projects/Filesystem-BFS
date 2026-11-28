@@ -2,7 +2,7 @@
 
 ## Current source evidence
 
-At `9ba7a3ceaa06fc93b919a49595d3cb6f0527966a`, the independent source, build, tests and package scripts are present. The current source declares CORE, VOLUME, ALLOCATION, DEFRAG and FORMAT_PROFILE; mutations are restricted to native journalled media. See [technical reference](docs/BFS-TECHNICAL-REFERENCE.md). This documentation pass did not execute CI or verify a released binary.
+Implementation baseline `1202d250b6fa071c812be67305bac30b10cafb40` provides the native Common V2 CORE, HANDLES, METADATA, VOLUME, ALLOCATION, DEFRAG and FORMAT_PROFILE groups. It supports multiple mounted volumes; canonical file and directory handles; file creation, hard links, renames, deletion, offset I/O and resizing; native timestamps, mode, owner and group; volume labels, resizing, checking, transaction repair, trim and sync; formatting; allocation reporting; and recoverable relocation/compaction. Mutations on original BFS media preserve opaque reserved bytes by placing a temporary redo record in proven-free space. Implementation is complete; testing and release qualification remain pending. See [technical reference](docs/BFS-TECHNICAL-REFERENCE.md).
 
 ## Historical migration plan (preserved)
 
@@ -21,4 +21,4 @@ At `9ba7a3ceaa06fc93b919a49595d3cb6f0527966a`, the independent source, build, te
 
 Historical status at the time of the original migration document: all independent stages were pending. This is superseded by the source evidence above.
 
-The [design and qualification reference](docs/BFS.pdf) is available. The earlier four-page design reference is preserved in the current PDF's historical appendix.
+The [design and qualification reference](docs/BFS.pdf) is available. Its historical design sections are retained alongside the current-source profile.

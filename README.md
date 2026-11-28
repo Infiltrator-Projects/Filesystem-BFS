@@ -1,6 +1,6 @@
 # Filesystem-BFS
 
-Native SCO/UnixWare Boot File System Common V2 provider (not BeFS). The current source declares hosted and freestanding profiles. Clean original BFS media are read-only; writes, formatting and compaction are restricted to the Infiltrator journalled profile and an exclusive durable host. Exact-source test and release evidence remain separate from source claims.
+Native SCO/UnixWare Boot File System Common V2 provider (not BeFS). The current source declares hosted and freestanding profiles and implements native file, handle, metadata, volume, allocation, formatting and defragmentation operations. Clean original BFS media remain writable without converting their reserved superblock bytes: transactions use the provider record when present or a temporary redo record in proven-free space. Every mutation requires an exclusive durable host. Exact-source test and release evidence remain separate from source claims.
 
 ## Documentation
 
@@ -12,4 +12,4 @@ Native SCO/UnixWare Boot File System Common V2 provider (not BeFS). The current 
 - [Project philosophy](docs/PHILOSOPHY.md)
 - [Canonical Common V2](https://github.com/Infiltrator-Projects/Libraries)
 
-The provider source, operation masks and exact qualification workflow govern current capabilities. Historical documentation is preserved in the PDF appendices; it is not current status. The packaging script installs the PDF from `preview/Filesystem-BFS.pdf` and the provider at `/System/Filesystems/BFS.so`. Release assets remain immutable; a documentation commit does not itself establish release qualification.
+The provider source, operation masks and exact qualification workflow govern current capabilities. Historical material in the engineering manual is identified as such and does not override current-source status. The packaging script installs the PDF from `preview/Filesystem-BFS.pdf` and the provider at `/System/Filesystems/BFS.so`. Release assets remain immutable; implementation completion does not itself establish test or release qualification.
