@@ -71,7 +71,8 @@ typedef struct OpenState {
 typedef struct {
     IfsFsHostRuntimeV2 h;Geometry g;Node root;
     uintptr_t token,plan_token,plan_generation;
-    unsigned journal;uint64_t recovered,free_blocks;
+    unsigned journal;uint64_t recovered,free_blocks,free_inodes;
+    uint8_t *allocation_cache;
     Plan *plan;OpenState *open;
 } Session;
 typedef struct SessionRecord {
@@ -233,10 +234,18 @@ static int scan_media(const IfsFsHostRuntimeV2 *h,const Geometry *g,Node *nodes,
     zero(map,mb);zero(nodes,(g->maxino+1u)*sizeof *nodes);
     range_set(map,0,g->data,1);
     uint64_t used=0u;int rc=IFS_FS_OK;
+    /* Read one native table block for eight inode records, rather than
+     * repeating the same physical read for each record. */
+    uint8_t inode_block[B];
     for(uint32_t ino=ROOT;ino<=g->maxino;++ino) {
         if(cancelled(h)){rc=IFS_FS_BUSY;goto done;}
-        uint8_t raw[I];Node n;
-        rc=node_read(h,g,ino,&n,raw);
+        uint32_t index=ino-ROOT;
+        if(!(index%(B/I))){
+            uint32_t remaining=(g->maxino-ino+1u)*I;
+            rc=rd(h,inode_at(ino),inode_block,remaining<B?remaining:B);
+            if(rc!=IFS_FS_OK)goto done;
+        }
+        Node n;rc=decode(g,ino,inode_block+(index%(B/I))*I,&n);
         if(rc==IFS_FS_NOT_FOUND){if(ino==ROOT){rc=IFS_FS_CORRUPT;goto done;}continue;}
         if(rc!=IFS_FS_OK)goto done;
         nodes[ino]=n;
@@ -251,6 +260,7 @@ static int scan_media(const IfsFsHostRuntimeV2 *h,const Geometry *g,Node *nodes,
     rc=rd(h,(uint64_t)root->first*B,entries,root->size);
     if(rc!=IFS_FS_OK)goto done;
     unsigned dot=0u,dotdot=0u;
+    uint16_t name_index[2u*DIR_LIMIT]={0};
     for(uint32_t i=0;i<root->size/D;++i) {
         const uint8_t *e=entries+(uint64_t)i*D;const uint32_t ino=get16(e);
         if(!ino)continue;
@@ -261,12 +271,17 @@ static int scan_media(const IfsFsHostRuntimeV2 *h,const Geometry *g,Node *nodes,
             else if(n==2u && e[2]=='.' && e[3]=='.')++dotdot;
             else {rc=IFS_FS_CORRUPT;goto done;}
         } else if(!valid_name(e+2,n)){rc=IFS_FS_CORRUPT;goto done;}
-        for(uint32_t j=0;j<i;++j) {
-            const uint8_t *prev=entries+(uint64_t)j*D;
-            if(get16(prev) && namelen(prev+2,MAXNAME)==n && eq(prev+2,e+2,n)){
-                rc=IFS_FS_CORRUPT;goto done;
-            }
+        /* A half-full hash table avoids quadratic duplicate-name scans.
+         * Resolve every collision by comparing the actual native name. */
+        uint32_t hash=UINT32_C(2166136261);
+        for(uint32_t k=0;k<n;k++)hash=(hash^e[2+k])*UINT32_C(16777619);
+        uint32_t bucket=hash%(2u*DIR_LIMIT);
+        while(name_index[bucket]){
+            const uint8_t *prev=entries+(uint32_t)(name_index[bucket]-1u)*D;
+            if(namelen(prev+2,MAXNAME)==n&&eq(prev+2,e+2,n)){rc=IFS_FS_CORRUPT;goto done;}
+            bucket=(bucket+1u)%(2u*DIR_LIMIT);
         }
+        name_index[bucket]=(uint16_t)(i+1u);
         ++refs[ino];
     }
     if(dot!=1u || dotdot!=1u){rc=IFS_FS_CORRUPT;goto done;}
@@ -446,13 +461,9 @@ static int publish_intent(const IfsFsHostRuntimeV2 *h,const Geometry *g,const In
     if(!old.ino&&!n.ino)return IFS_FS_CORRUPT;
     if(j->inode==ROOT&&(old.ino!=ROOT||n.ino!=ROOT||j->slot!=NONE))return IFS_FS_CORRUPT;
     if(n.ino&&n.first){
-        for(uint32_t ino=ROOT;ino<=g->maxino;ino++){
-            if(ino==j->inode)continue;
-            Node peer;uint8_t peerraw[I];rc=node_read(h,g,ino,&peer,peerraw);
-            if(rc==IFS_FS_NOT_FOUND)continue;
-            if(rc!=IFS_FS_OK)return rc;
-            if(peer.first&&peer.first<=n.last&&n.first<=peer.last)return IFS_FS_CORRUPT;
-        }
+        if(!current||h!=&s.h||!s.allocation_cache)return IFS_FS_CORRUPT;
+        for(uint32_t block=n.first;block<=n.last;++block)
+            if(bit(s.allocation_cache,block)&&(!old.first||block<old.first||block>old.last))return IFS_FS_CORRUPT;
     }
     uint32_t a=0,b=0;
     if(j->slot!=NONE){
@@ -482,8 +493,8 @@ static int publish_intent(const IfsFsHostRuntimeV2 *h,const Geometry *g,const In
         rc=rd(h,inode_at(ROOT),raw,I);if(rc!=IFS_FS_OK)return rc;
         uint64_t sec=h->realtime_ns(h->context)/UINT64_C(1000000000);
         uint32_t now=sec>UINT32_MAX?UINT32_MAX:(uint32_t)sec;
-        if(get32(raw+40)!=now||get32(raw+44)!=now){
-            put32(raw+40,now);put32(raw+44,now);
+        if(get32(raw+36)!=now||get32(raw+40)!=now||get32(raw+44)!=now){
+            put32(raw+36,now);put32(raw+40,now);put32(raw+44,now);
             return durable(h,inode_at(ROOT),raw,I);
         }
     }
@@ -505,7 +516,15 @@ static int refresh_media(uint64_t *repaired)
     Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
     if(!nodes)return IFS_FS_NO_MEMORY;
     uint8_t *map=NULL;int rc=scan_media(&s.h,&s.g,nodes,&map,&s.free_blocks,repaired);
-    if(rc==IFS_FS_OK)s.root=nodes[ROOT];
+    if(rc==IFS_FS_OK){
+        s.root=nodes[ROOT];s.free_inodes=0;
+        for(uint32_t ino=ROOT;ino<=s.g.maxino;ino++)if(!nodes[ino].ino)++s.free_inodes;
+        /* Only the sole exclusive writer may reuse its validated bitmap.
+         * Rebuild after each published mutation, recovery and resize. */
+        if(s.allocation_cache)s.h.release(s.h.context,s.allocation_cache);
+        s.allocation_cache=NULL;
+        if(writable(&s.h)){s.allocation_cache=map;map=NULL;}
+    }
     if(map)s.h.release(s.h.context,map);
     s.h.release(s.h.context,nodes);return rc;
 }
@@ -561,7 +580,8 @@ static int unmount_impl(void *v)
 {
     if(!live(v))return IFS_FS_INVALID;
     if(s.open)return IFS_FS_BUSY;
-    drop_plan();s.token=0;zero(&s.h,sizeof s.h);return IFS_FS_OK;
+    drop_plan();if(s.allocation_cache)s.h.release(s.h.context,s.allocation_cache);
+    s.allocation_cache=NULL;s.token=0;zero(&s.h,sizeof s.h);return IFS_FS_OK;
 }
 static int usable(void *v)
 {
@@ -721,11 +741,18 @@ static void new_extent(uint8_t raw[I],uint32_t start,uint32_t size)
 { set_extent(raw,start,size,size?(size-1u)/B+1u:0u); }
 static int load_map(uint8_t **map)
 {
+    if(s.allocation_cache){
+        uint32_t bytes=s.g.total/8u+1u;
+        *map=s.h.allocate(s.h.context,bytes);if(!*map)return IFS_FS_NO_MEMORY;
+        copy(*map,s.allocation_cache,bytes);return IFS_FS_OK;
+    }
     Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
     if(!nodes)return IFS_FS_NO_MEMORY;
     uint64_t free_count=0;
     int rc=scan(&s.h,&s.g,nodes,map,&free_count);
-    s.h.release(s.h.context,nodes);return rc;
+    s.h.release(s.h.context,nodes);
+    if(rc==IFS_FS_OK&&free_count!=s.free_blocks){s.h.release(s.h.context,*map);*map=NULL;return IFS_FS_CORRUPT;}
+    return rc;
 }
 static int copy_payload(const Node *f,uint32_t target)
 {
@@ -1060,12 +1087,8 @@ static int allocation_impl(void *v,uint64_t first,IfsFsAllocationRangeV2 *out,
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     if(!out || !capacity || capacity>64u || first>s.h.volume_bytes)
         return IFS_FS_INVALID;
-    Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
-    if(!nodes)return IFS_FS_NO_MEMORY;
-    uint8_t *bitmap=NULL;uint64_t free_blocks=0u;
-    rc=scan(&s.h,&s.g,nodes,&bitmap,&free_blocks);
+    uint8_t *bitmap=NULL;rc=load_map(&bitmap);
     if(rc!=IFS_FS_OK)goto done;
-    if(free_blocks!=s.free_blocks){rc=IFS_FS_CORRUPT;goto done;}
     if(first==s.h.volume_bytes){rc=IFS_FS_END;goto done;}
     IfsFsAllocationRangeV2 page[64]={{0}};
     uint64_t at=first;uint32_t count=0u,scanned=0u;
@@ -1089,7 +1112,6 @@ static int allocation_impl(void *v,uint64_t first,IfsFsAllocationRangeV2 *out,
     copy(out,page,count*sizeof *page);*written=count;rc=IFS_FS_OK;
 done:
     if(bitmap)s.h.release(s.h.context,bitmap);
-    s.h.release(s.h.context,nodes);
     return rc;
 }
 static int allocation(void *v,uint64_t first,IfsFsAllocationRangeV2 *out,
@@ -1320,8 +1342,15 @@ static int check_impl(void *v,uint32_t flags,uint64_t *errors)
     *errors=0;
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     if(flags)return IFS_FS_INVALID;
-    uint8_t *map=NULL;rc=load_map(&map);
+    /* An integrity check always independently reads the real medium. */
+    Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
+    if(!nodes)return IFS_FS_NO_MEMORY;
+    uint8_t *map=NULL;uint64_t free_count=0;
+    rc=scan(&s.h,&s.g,nodes,&map,&free_count);
+    if(rc==IFS_FS_OK&&(free_count!=s.free_blocks||
+        (s.allocation_cache&&!eq(map,s.allocation_cache,s.g.total/8u+1u))))rc=IFS_FS_CORRUPT;
     if(map)s.h.release(s.h.context,map);
+    s.h.release(s.h.context,nodes);
     if(rc==IFS_FS_CORRUPT){*errors=1u;return IFS_FS_OK;}
     return rc;
 }

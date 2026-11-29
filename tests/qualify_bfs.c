@@ -651,6 +651,21 @@ static void growth_intelligence(void)
     puts("PASS: two-stage growth relocation, adaptive inode geometry and truncate-triggered compaction");
 }
 
+
+static void cached_accounting(void)
+{
+    Disk *d=&disks[0];fresh(d,B,"CACHE");IfsFsHostRuntimeV2 h=host(d);
+    void *v=mount(&h);assert(core->create(v,"/A",1)==0&&core->truncate(v,"/A",1024)==0);
+    unsigned reads=d->reads;IfsFsAllocationRangeV2 page[3];uint32_t count;
+    for(unsigned i=0;i<100;i++)assert(allocation->map(v,0,page,3,&count)==0&&count);
+    assert(d->reads==reads);
+    uint64_t errors=0;uint32_t old=u32(d->image+B+64+32);
+    p32(d->image+B+64+32,99);
+    assert(vol->check(v,0,&errors)==0&&errors);
+    p32(d->image+B+64+32,old);oracle(d,v);assert(core->unmount(v)==0);
+    puts("PASS: 100 allocation queries without media reads; independent integrity scan detects corruption");
+}
+
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IONBF,0);assert(argc==2||(argc>=5&&!strcmp(argv[2],"--image")));void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
@@ -670,6 +685,6 @@ int main(int argc,char **argv)
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
     if(argc!=2){image_exchange(argc,argv);assert(dlclose(lib)==0);return 0;}
     puts("PASS: canonical V2 ABI discovery");
-    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();native_names_and_replace();growth_intelligence();
+    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();native_names_and_replace();growth_intelligence();cached_accounting();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
 }
