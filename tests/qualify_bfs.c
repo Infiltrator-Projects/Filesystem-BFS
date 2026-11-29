@@ -300,6 +300,59 @@ static void corruption_and_access(void)
     d->fail_read=0;assert(core->unmount(v)==0&&!memcmp(original,d->image,SIZE));
     puts("PASS: six independent structural corruptions, read-only immutability and injected read error");
 }
+
+/* Construct interrupted SCO compaction states using an independent raw
+ * media model, including backup-only and final-inode-published states. */
+static void native_compaction(void)
+{
+    Disk *d=&disks[0];unsigned char bytes[6144],out[6144];
+    for(unsigned i=0;i<sizeof bytes;i++)bytes[i]=(unsigned char)(i*19u+i/31u);
+    fresh(d,B,"SCO");IfsFsHostRuntimeV2 h=host(d);void *v=mount(&h);
+    assert(core->create(v,"/HOLE",1)==0&&core->truncate(v,"/HOLE",1024)==0);
+    assert(core->create(v,"/FILE",1)==0&&core->write(v,"/FILE",0,bytes,sizeof bytes)==0);
+    assert(core->remove(v,"/HOLE")==0&&core->unmount(v)==0);
+    memcpy(original,d->image,SIZE);
+    uint32_t src=u32(original+B+128+4),dst=src-2;
+    assert(src>2&&u32(original+B+128+8)==src+11);
+    for(unsigned phase=0;phase<4;phase++){
+        memcpy(d->image,original,SIZE);unsigned copied=phase==3?12:4;
+        memmove(d->image+dst*B,original+src*B,copied*B);
+        uint32_t cursor=phase==3?10:2;
+        p32(d->image+12,phase==1?UINT32_MAX:src+cursor);
+        p32(d->image+16,phase==1?UINT32_MAX:dst+cursor);
+        p32(d->image+20,src+cursor);p32(d->image+24,dst+cursor);
+        if(phase==2){/* Last block is a valid restart point. */
+            memmove(d->image+dst*B,original+src*B,11*B);
+            p32(d->image+12,src+11);p32(d->image+16,dst+11);
+            p32(d->image+20,src+11);p32(d->image+24,dst+11);
+        }
+        if(phase==3){
+            p32(d->image+B+128+4,dst);p32(d->image+B+128+8,dst+11);
+            p32(d->image+B+128+12,(dst+12)*B-1);
+        }
+        memcpy(d->durable,d->image,SIZE);
+        IfsFsHostRuntimeV2 ro=h;ro.capabilities=IFS_FS_HOST_READ_ONLY;ro.write_at=NULL;ro.flush=NULL;
+        IfsFsVolumeInfoV2 info={.structure_bytes=sizeof info};void *bad=NULL;
+        assert(core->mount(&ro,&bad,&info)==IFS_FS_ACCESS&&!bad);
+        v=mount(&h);assert(core->read(v,"/FILE",0,out,sizeof out)==0&&!memcmp(out,bytes,sizeof out));
+        assert(u32(d->image+B+128+4)==dst);oracle(d,v);assert(core->unmount(v)==0);
+    }
+    /* Independently interrupt each durable write or flush of a native move. */
+    memcpy(d->image,original,SIZE);memcpy(d->durable,original,SIZE);v=mount(&h);
+    void *p=NULL;uint64_t moved;assert(defrag->plan(v,"/",0,&p)==0);
+    d->events=0;assert(defrag->execute(v,p,&moved)==0&&moved);
+    unsigned limit=d->events;defrag->release_plan(v,p);assert(core->unmount(v)==0);
+    for(unsigned i=1;i<=limit;i++){
+        memcpy(d->image,original,SIZE);memcpy(d->durable,original,SIZE);d->fail=0;v=mount(&h);
+        assert(defrag->plan(v,"/",0,&p)==0);d->events=0;d->fail=i;
+        assert(defrag->execute(v,p,&moved)!=0);defrag->release_plan(v,p);assert(core->unmount(v)==0);
+        memcpy(d->image,d->durable,SIZE);d->fail=0;v=mount(&h);
+        assert(core->read(v,"/FILE",0,out,sizeof out)==0&&!memcmp(out,bytes,sizeof out));
+        oracle(d,v);assert(core->unmount(v)==0);
+    }
+    printf("PASS: four SCO sanity-word states and %u native compaction write/flush failures\n",limit);
+}
+
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IONBF,0);assert(argc==2);void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
@@ -317,6 +370,6 @@ int main(int argc,char **argv)
     assert(core&&vol&&handles&&meta&&allocation&&defrag&&profiles);
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
     puts("PASS: canonical V2 ABI discovery");
-    sessions();handles_and_metadata();crashes();corruption_and_access();
+    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
 }
