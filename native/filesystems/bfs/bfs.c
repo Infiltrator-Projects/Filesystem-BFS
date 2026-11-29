@@ -5,7 +5,7 @@
  * defrag compacts inter-file holes; growth reserves adjacent free blocks.
  * Newly formatted media have native clean superblocks, without a private
  * persistent signature. Native downward compaction uses standard sanity
- * words. Temporary metadata redo remains distinct from the SCO protocol.
+ * words. Ordinary metadata is synchronously published in native records.
  */
 #include <infiltratr/filesystem_module_v2.h>
 #include <stdint.h>
@@ -23,32 +23,13 @@ void *memcpy(void *dst,const void *src,size_t n)
 { volatile unsigned char *p=dst;const volatile unsigned char *q=src;while(n--)*p++=*q++;return dst; }
 
 enum { B=512, I=64, D=16, ROOT=2, MAXINO=513, MAXNAME=14,
-       NATIVE_INODES=512, ROOT_BLOCKS=16, DIR_LIMIT=512,
-       JOFF=64, JLEN=224 };
+       NATIVE_INODES=512, ROOT_BLOCKS=16, DIR_LIMIT=512 };
 #define MAGIC UINT32_C(0x1badface)
 #define NONE UINT32_MAX
 /* UnixWare documents 128 MiB as the supported boot filesystem limit. */
 #define NATIVE_MAX_BYTES (UINT64_C(128)*1024u*1024u)
-/* These values differ from the native clean sentinel in one byte and lie
- * outside the largest BFS block address. The other native relocation word
- * stays unchanged. The reversible sequence is PREPARE, REDO, PREPARE, clean. */
-#define FOREIGN_PREPARE UINT32_C(0xfffffff1)
-#define FOREIGN_REDO    UINT32_C(0xfffffff2)
-/* Provider-only pending superblock transaction, distinct from borrowed
- * foreign journal markers and all native block addresses. */
-#define EXTERNAL_PREPARE UINT32_C(0xffffffe1)
-#define EXTERNAL_REDO    UINT32_C(0xffffffe2)
-static const uint8_t external_magic[8]={'B','F','S','r','e','d','o','3'};
-enum { FOREIGN_CLEAN, PROVIDER_PENDING, FOREIGN_PREPARING,
-       FOREIGN_PENDING, FOREIGN_OPAQUE, EXTERNAL_PREPARING, EXTERNAL_PENDING,
-       NATIVE_PENDING };
-static int pending(unsigned state)
-{
-    return state==PROVIDER_PENDING || state==FOREIGN_PREPARING || state==FOREIGN_PENDING ||
-           state==EXTERNAL_PREPARING || state==EXTERNAL_PENDING || state==NATIVE_PENDING;
-}
-
-static const uint8_t jmagic[8]={'I','F','S','B','F','S','2',0};
+enum { STATE_CLEAN, STATE_MUTATION_PENDING, STATE_NATIVE_PENDING };
+static int pending(unsigned state){return state!=STATE_CLEAN;}
 
 static void copy(void *d,const void *s,size_t n)
 { uint8_t *a=d;const uint8_t *b=s;while(n--)*a++=*b++; }
@@ -60,14 +41,10 @@ static uint16_t get16(const uint8_t *p)
 { return (uint16_t)(p[0]|((uint16_t)p[1]<<8)); }
 static uint32_t get32(const uint8_t *p)
 { return (uint32_t)get16(p)|((uint32_t)get16(p+2)<<16); }
-static uint64_t get64(const uint8_t *p)
-{ return (uint64_t)get32(p)|((uint64_t)get32(p+4)<<32); }
 static void put16(uint8_t *p,uint32_t v)
 { p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8); }
 static void put32(uint8_t *p,uint32_t v)
 { put16(p,v);put16(p+2,v>>16); }
-static void put64(uint8_t *p,uint64_t v)
-{ put32(p,(uint32_t)v);put32(p+4,(uint32_t)(v>>32)); }
 static uint32_t namelen(const uint8_t *p,uint32_t max)
 { uint32_t n=0;while(n<max && p[n])++n;return n; }
 
@@ -77,7 +54,6 @@ typedef struct {
     uint32_t inode,slot,kind;
     uint8_t old_inode[I],new_inode[I],old_dir[D],new_dir[D];
     uint8_t old_super[8],new_super[8];
-    uint64_t digest;
 } Intent;
 typedef struct { uint32_t ino,from,to,count; } Step;
 typedef struct { uint32_t ino,target,count,size,reserve; } Expected;
@@ -238,8 +214,8 @@ static uint32_t find_run(const Geometry *g,const uint8_t *map,uint32_t first,uin
  * counted, not treated as duplicated physical allocations. Reject
  * overlapping file extents, unreferenced inodes, duplicate names and
  * out-of-range directory entries before exposing a writable session. */
-static int scan(const IfsFsHostRuntimeV2 *h,const Geometry *g,Node *nodes,
-                uint8_t **map_out,uint64_t *free_out)
+static int scan_media(const IfsFsHostRuntimeV2 *h,const Geometry *g,Node *nodes,
+                      uint8_t **map_out,uint64_t *free_out,uint64_t *repaired)
 {
     uint32_t refs[MAXINO+1u]={0};
     const uint32_t mb=g->total/8u+1u;
@@ -285,11 +261,30 @@ static int scan(const IfsFsHostRuntimeV2 *h,const Geometry *g,Node *nodes,
         ++refs[ino];
     }
     if(dot!=1u || dotdot!=1u){rc=IFS_FS_CORRUPT;goto done;}
-    for(uint32_t ino=ROOT;ino<=g->maxino;++ino)
-        if(nodes[ino].ino && refs[ino]!=nodes[ino].links){
+    uint32_t incomplete=0u;
+    for(uint32_t ino=ROOT;ino<=g->maxino;++ino) {
+        if(!nodes[ino].ino || refs[ino]==nodes[ino].links)continue;
+        /* Publication increases the link count before adding a reference,
+         * and removes a reference before decreasing the count. Exactly one
+         * excess link can be repaired after full ownership validation. */
+        if(!repaired || !writable(h) || ino==ROOT || incomplete ||
+           refs[ino]>=nodes[ino].links || nodes[ino].links-refs[ino]!=1u) {
             rc=IFS_FS_CORRUPT;goto done;
         }
+        incomplete=ino;
+    }
     if(used>g->total-g->data){rc=IFS_FS_CORRUPT;goto done;}
+    if(incomplete){
+        uint8_t raw[I];Node n=nodes[incomplete];
+        rc=rd(h,inode_at(incomplete),raw,I);if(rc!=IFS_FS_OK)goto done;
+        if(refs[incomplete])put32(raw+32,refs[incomplete]);
+        else zero(raw,I);
+        rc=durable(h,inode_at(incomplete),raw,I);if(rc!=IFS_FS_OK)goto done;
+        if(refs[incomplete])nodes[incomplete].links=refs[incomplete];
+        else {uint32_t count=blocks(&n);if(count)range_set(map,n.first,count,0);
+            used-=count;zero(&nodes[incomplete],sizeof nodes[incomplete]);}
+        ++*repaired;
+    }
     *free_out=g->total-g->data-used;
     *map_out=map;map=NULL;rc=IFS_FS_OK;
 done:
@@ -297,6 +292,9 @@ done:
     if(map)h->release(h->context,map);
     return rc;
 }
+static int scan(const IfsFsHostRuntimeV2 *h,const Geometry *g,Node *nodes,
+                uint8_t **map_out,uint64_t *free_out)
+{ return scan_media(h,g,nodes,map_out,free_out,NULL); }
 static int lookup(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Node *root,
                   const char *path,Node *node,uint32_t *slot,uint8_t raw[I])
 {
@@ -312,198 +310,15 @@ static int lookup(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Node *root
     }
     return IFS_FS_NOT_FOUND;
 }
-static uint32_t checksum(const uint8_t *p)
+/* The four original words are the only on-media recovery state.
+ * Other superblock bytes are opaque and are never used for redo. */
+static int decode_state(const uint8_t raw[B],const Geometry *g,unsigned *state)
 {
-    uint32_t v=UINT32_C(2166136261);
-    for(uint32_t i=0;i<JLEN-4u;++i)v=(v^p[i])*UINT32_C(16777619);
-    return v;
-}
-static void encode_journal(uint8_t raw[B],const Geometry *g,const Intent *j)
-{
-    uint8_t *p=raw+JOFF;zero(p,JLEN);copy(p,jmagic,sizeof jmagic);
-    put32(p+8,g->data);put32(p+12,g->total);
-    if(j) {
-        put32(p+16,1u);put32(p+20,j->inode);put32(p+24,j->slot);
-        copy(p+28,j->old_inode,I);copy(p+92,j->new_inode,I);
-        copy(p+156,j->old_dir,D);copy(p+172,j->new_dir,D);
-        put64(p+188,j->digest);
-        put32(p+196,j->kind);copy(p+200,j->old_super,8);copy(p+208,j->new_super,8);
-        if(!j->kind) {
-            put32(raw+12,get32(j->old_inode+4));put32(raw+16,get32(j->new_inode+4));
-            put32(raw+20,get32(j->old_inode+4));put32(raw+24,get32(j->new_inode+4));
-        }
-    } else {
-        for(uint32_t i=12u;i<=24u;i+=4u)put32(raw+i,NONE);
-    }
-    put32(p+JLEN-4u,checksum(p));
-}
-/* During replay a locator must still be outside every live allocation and
- * both versions of the inode named by the intent. An obsolete redo record
- * cannot confer ownership of a block belonging to a file or the directory. */
-static int external_slot_valid(const IfsFsHostRuntimeV2 *h,const Geometry *g,
-                               const Intent *j,uint32_t slot)
-{
-    if(slot<g->data || slot>=g->total)return IFS_FS_CORRUPT;
-    for(uint32_t ino=ROOT;ino<=g->maxino;++ino) {
-        Node n;uint8_t raw[I];
-        int rc=node_read(h,g,ino,&n,raw);
-        if(rc==IFS_FS_NOT_FOUND)continue;
-        if(rc!=IFS_FS_OK)return rc;
-        if(n.first && n.first<=slot && slot<=n.last)return IFS_FS_CORRUPT;
-    }
-    if(!j->kind) {
-        const uint8_t *snapshots[2]={j->old_inode,j->new_inode};
-        for(unsigned i=0;i<2;++i) {
-            Node n;
-            int rc=decode(g,j->inode,snapshots[i],&n);
-            if(rc==IFS_FS_NOT_FOUND)continue;
-            if(rc!=IFS_FS_OK)return rc;
-            if(n.first && n.first<=slot && slot<=n.last)return IFS_FS_CORRUPT;
-        }
-    }
-    return IFS_FS_OK;
-}
-static int decode_journal(const IfsFsHostRuntimeV2 *h,const uint8_t raw[B],const Geometry *g,Intent *j,unsigned *state)
-{
-    uint8_t external[B];
-    const uint8_t *p=raw+JOFF;
-    const uint32_t from=get32(raw+12),to=get32(raw+16);
-    const int clean=from==NONE && to==NONE;
-    const int temporary=from==FOREIGN_REDO && to==NONE;
-    if(from==FOREIGN_PREPARE && to==NONE){*state=FOREIGN_PREPARING;return IFS_FS_OK;}
-    if(from==EXTERNAL_PREPARE){*state=EXTERNAL_PREPARING;return IFS_FS_OK;}
-    if(from==EXTERNAL_REDO) {
-        if(to<g->data || to>=g->total)return IFS_FS_CORRUPT;
-        int rc=rd(h,(uint64_t)to*B,external,B);
-        if(rc!=IFS_FS_OK)return rc;
-        if(!eq(external,external_magic,8) || get32(external+8)!=to)return IFS_FS_CORRUPT;
-        p=external+JOFF;
-    }
-    if(!temporary && from!=EXTERNAL_REDO) {
-        uint32_t bf=get32(raw+20),bt=get32(raw+24);
-        if(!clean || bf!=NONE || bt!=NONE) {
-            /* SCO compaction is a downward move with a durable backup
-             * cursor. Recognize it independently of uninterpreted padding. */
-            if(bf>=g->total || bt<g->data || bt>=bf ||
-               (!clean && (from!=bf || to!=bt)))return IFS_FS_CORRUPT;
-            *state=NATIVE_PENDING;return IFS_FS_OK;
-        }
-        *state=FOREIGN_CLEAN;
-        for(uint32_t i=0;i<JLEN;++i)if(p[i]){*state=FOREIGN_OPAQUE;break;}
-        return IFS_FS_OK;
-    }
-    if(!eq(p,jmagic,sizeof jmagic))return IFS_FS_CORRUPT;
-    const uint32_t record_total=get32(p+12),active=get32(p+16),kind=get32(p+196);
-    if(get32(p+JLEN-4u)!=checksum(p) || get32(p+8)!=g->data ||
-       active>1u || kind>2u)return IFS_FS_CORRUPT;
-    if(active && kind==2u) {
-        const uint64_t old_bytes=(uint64_t)get32(p+200)+1u;
-        const uint64_t new_bytes=(uint64_t)get32(p+208)+1u;
-        if(old_bytes%B || new_bytes%B || record_total!=old_bytes/B ||
-           old_bytes<=(uint64_t)g->data*B || new_bytes<=(uint64_t)g->data*B ||
-           old_bytes>h->volume_bytes || new_bytes>h->volume_bytes ||
-           (g->bytes!=old_bytes && g->bytes!=new_bytes))return IFS_FS_CORRUPT;
-    } else if(record_total!=g->total)return IFS_FS_CORRUPT;
-    if(!active)return IFS_FS_CORRUPT;
-    *state=temporary?FOREIGN_PENDING:EXTERNAL_PENDING;
-    if(pending(*state)) {
-        zero(j,sizeof *j);j->inode=get32(p+20);j->slot=get32(p+24);
-        copy(j->old_inode,p+28,I);copy(j->new_inode,p+92,I);
-        copy(j->old_dir,p+156,D);copy(j->new_dir,p+172,D);
-        j->digest=get64(p+188);j->kind=kind;
-        copy(j->old_super,p+200,8);copy(j->new_super,p+208,8);
-        if(j->kind>2u)return IFS_FS_CORRUPT;
-        if(!j->kind && (j->inode<ROOT || j->inode>g->maxino ||
-           (j->inode==ROOT && j->slot!=NONE)))return IFS_FS_CORRUPT;
-        if(from==EXTERNAL_REDO) {
-            *state=EXTERNAL_PENDING;
-            return external_slot_valid(h,g,j,to);
-        }
-    }
-    return IFS_FS_OK;
-}
-static int native_word(const IfsFsHostRuntimeV2 *h,uint32_t at,uint32_t v)
-{
-    uint8_t raw[4];put32(raw,v);
-    return durable(h,at,raw,sizeof raw);
-}
-
-/* No permanently reserved block is necessary. Copy-on-write can stage a
- * new extent before its inode is visible, so exclude that extent as well
- * as the bitmap of currently allocated blocks. Only write the locator after
- * reading the complete redo record back from an unowned block. */
-static int external_journal(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Intent *j)
-{
-    uint32_t slot=NONE;
-    if(j) {
-        Node *nodes=h->allocate(h->context,(g->maxino+1u)*sizeof *nodes);
-        uint8_t *map=NULL,record[B]={0},witness[B];
-        uint64_t free_count;
-        if(!nodes)return IFS_FS_NO_MEMORY;
-        int rc=scan(h,g,nodes,&map,&free_count);
-        h->release(h->context,nodes);
-        if(rc!=IFS_FS_OK)return rc;
-        if(!j->kind) {
-            Node n;rc=decode(g,j->inode,j->new_inode,&n);
-            if(rc==IFS_FS_OK && n.first)range_set(map,n.first,blocks(&n),1);
-            if(rc!=IFS_FS_OK && rc!=IFS_FS_NOT_FOUND) {
-                h->release(h->context,map);
-                return rc;
-            }
-        }
-        uint32_t limit=g->total;
-        if(j->kind==2u) {
-            uint32_t next=(uint32_t)(((uint64_t)get32(j->new_super)+1u)/B);
-            if(next<limit)limit=next;
-        }
-        for(uint32_t candidate=g->data;candidate<limit;++candidate)
-            if(!bit(map,candidate)){slot=candidate;break;}
-        h->release(h->context,map);
-        if(slot==NONE)return IFS_FS_NO_SPACE;
-        encode_journal(record,g,j);
-        copy(record,external_magic,8);put32(record+8,slot);
-        rc=durable(h,(uint64_t)slot*B,record,B);
-        if(rc==IFS_FS_OK)rc=rd(h,(uint64_t)slot*B,witness,B);
-        if(rc!=IFS_FS_OK)return rc;
-        if(!eq(record,witness,B))return IFS_FS_IO_ERROR;
-        if(cancelled(h))return IFS_FS_BUSY;
-    }
-    /* PREPARE ignores the locator, even if that write tears. REDO is
-     * published with a single changed byte only after the locator is durable. */
-    int rc=native_word(h,12,EXTERNAL_PREPARE);
-    if(rc==IFS_FS_OK)rc=native_word(h,16,slot);
-    if(rc==IFS_FS_OK)rc=native_word(h,12,j?EXTERNAL_REDO:NONE);
-    return rc;
-}
-
-static int write_journal(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Intent *j)
-{
-    uint8_t raw[B];Geometry current;
-    int rc=geometry(h,raw,&current);if(rc!=IFS_FS_OK)return rc;
-    if(current.data!=g->data || current.total!=g->total || current.maxino!=g->maxino)
-        return IFS_FS_CORRUPT;
-    Intent prior;unsigned state;
-    rc=decode_journal(h,raw,g,&prior,&state);if(rc!=IFS_FS_OK)return rc;
-    if(state==FOREIGN_OPAQUE || state==EXTERNAL_PREPARING || state==EXTERNAL_PENDING) {
-        if(j && state!=FOREIGN_OPAQUE)return IFS_FS_CORRUPT;
-        return external_journal(h,g,j);
-    }
-    if(j && state!=FOREIGN_CLEAN)return IFS_FS_CORRUPT;
-    /* PREPARE guarantees that both the old and new metadata are individually
-     * durable whenever the intent is discarded. Entries outside the borrowed
-     * zero padding, including the SCO saved move cursors, are never changed. */
-    uint8_t word[4],check[JLEN];
-    put32(word,FOREIGN_PREPARE);
-    rc=durable(h,12,word,sizeof word);
-    if(rc!=IFS_FS_OK)return rc;
-    if(j)encode_journal(raw,g,j);
-    else zero(raw+JOFF,JLEN);
-    rc=durable(h,JOFF,raw+JOFF,JLEN);
-    if(rc==IFS_FS_OK)rc=rd(h,JOFF,check,sizeof check);
-    if(rc!=IFS_FS_OK)return rc;
-    if(!eq(check,raw+JOFF,JLEN))return IFS_FS_IO_ERROR;
-    put32(word,j?FOREIGN_REDO:NONE);
-    return durable(h,12,word,sizeof word);
+    uint32_t from=get32(raw+12),to=get32(raw+16),bf=get32(raw+20),bt=get32(raw+24);
+    if(from==NONE&&to==NONE&&bf==NONE&&bt==NONE){*state=STATE_CLEAN;return IFS_FS_OK;}
+    if(bf>=g->total||bt<g->data||bt>=bf||
+       (from!=NONE&&from!=bf)||(to!=NONE&&to!=bt))return IFS_FS_CORRUPT;
+    *state=STATE_NATIVE_PENDING;return IFS_FS_OK;
 }
 
 /* Native sanity words describe a downward move. Each transfer is no larger
@@ -592,88 +407,60 @@ static int native_recover(const IfsFsHostRuntimeV2 *h,const Geometry *g,const ui
     return rc==IFS_FS_OK?native_cursor(h,NONE,NONE):rc;
 }
 
-static int hash_data(const IfsFsHostRuntimeV2 *h,const Node *n,uint64_t *digest)
+/* Only publish standard BFS inode and directory records. Data has already
+ * been copied and flushed. Ordered namespace writes avoid dangling names.
+ * Single-record changes require no extra on-disk transaction state. */
+static int publish_intent(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Intent *j)
 {
-    uint8_t p[4096];uint64_t v=UINT64_C(14695981039346656037),at=0;
-    while(at<n->size) {
-        uint32_t take=n->size-at<sizeof p?(uint32_t)(n->size-at):sizeof p;
-        int rc=rd(h,(uint64_t)n->first*B+at,p,take);if(rc!=IFS_FS_OK)return rc;
-        for(uint32_t i=0;i<take;++i)v=(v^p[i])*UINT64_C(1099511628211);
-        at+=take;
+    if(j->kind){
+        uint32_t offset=j->kind==1u?34u:8u,bytes=j->kind==1u?6u:4u;
+        uint8_t current[8];int rc=rd(h,offset,current,bytes);
+        if(rc!=IFS_FS_OK)return rc;
+        if(!eq(current,j->old_super,bytes))return IFS_FS_CORRUPT;
+        return durable(h,offset,j->new_super,bytes);
     }
-    *digest=v;return IFS_FS_OK;
-}
-/* The intent contains the actual prior and desired inode records and,
- * for namespace mutations, the exact prior and desired directory slot.
- * A different current record or a new extent owned by another inode
- * makes replay unsafe. Data is verified before any metadata publication.
- */
-static int replay(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Intent *j)
-{
-    if(j->kind) {
-        uint32_t offset=j->kind==1u?34u:8u;
-        uint32_t bytes=j->kind==1u?6u:4u;
-        uint8_t current[8];
-        int rc=rd(h,offset,current,bytes);if(rc!=IFS_FS_OK)return rc;
-        if(!eq(current,j->old_super,bytes) && !eq(current,j->new_super,bytes))
-            return IFS_FS_CORRUPT;
-        if(!eq(current,j->new_super,bytes)) {
-            rc=durable(h,offset,j->new_super,bytes);
-            if(rc!=IFS_FS_OK)return rc;
-        }
-        Geometry next=*g;
-        if(j->kind==2u) {
-            next.bytes=(uint64_t)get32(j->new_super)+1u;
-            next.total=(uint32_t)(next.bytes/B);
-        }
-        return write_journal(h,&next,NULL);
-    }
-    uint8_t raw[I],dir[D];Node old,newnode,root;
+    uint8_t raw[I],dir[D];Node old,n,root;
     int rc=rd(h,inode_at(j->inode),raw,I);if(rc!=IFS_FS_OK)return rc;
-    if(!eq(raw,j->old_inode,I) && !eq(raw,j->new_inode,I))return IFS_FS_CORRUPT;
+    if(!eq(raw,j->old_inode,I))return IFS_FS_CORRUPT;
     rc=decode(g,j->inode,j->old_inode,&old);
-    if(rc!=IFS_FS_OK && rc!=IFS_FS_NOT_FOUND)return rc;
-    rc=decode(g,j->inode,j->new_inode,&newnode);
-    if(rc!=IFS_FS_OK && rc!=IFS_FS_NOT_FOUND)return rc;
-    if(!old.ino && !newnode.ino)return IFS_FS_CORRUPT;
-    if(j->inode==ROOT && (old.ino!=ROOT || newnode.ino!=ROOT || j->slot!=NONE))
-        return IFS_FS_CORRUPT;
-    if(newnode.ino) {
-        for(uint32_t ino=ROOT;ino<=g->maxino;++ino) {
+    if(rc!=IFS_FS_OK&&rc!=IFS_FS_NOT_FOUND)return rc;
+    rc=decode(g,j->inode,j->new_inode,&n);
+    if(rc!=IFS_FS_OK&&rc!=IFS_FS_NOT_FOUND)return rc;
+    if(!old.ino&&!n.ino)return IFS_FS_CORRUPT;
+    if(j->inode==ROOT&&(old.ino!=ROOT||n.ino!=ROOT||j->slot!=NONE))return IFS_FS_CORRUPT;
+    if(n.ino&&n.first){
+        for(uint32_t ino=ROOT;ino<=g->maxino;ino++){
             if(ino==j->inode)continue;
-            Node peer;uint8_t peerraw[I];
-            rc=node_read(h,g,ino,&peer,peerraw);
+            Node peer;uint8_t peerraw[I];rc=node_read(h,g,ino,&peer,peerraw);
             if(rc==IFS_FS_NOT_FOUND)continue;
             if(rc!=IFS_FS_OK)return rc;
-            if(peer.first && newnode.first &&
-               peer.first<=newnode.last && newnode.first<=peer.last)
-                return IFS_FS_CORRUPT;
+            if(peer.first&&peer.first<=n.last&&n.first<=peer.last)return IFS_FS_CORRUPT;
         }
-        uint64_t digest=0;rc=hash_data(h,&newnode,&digest);
-        if(rc!=IFS_FS_OK)return rc;
-        if(digest!=j->digest)return IFS_FS_CORRUPT;
     }
-    if(j->slot!=NONE) {
+    uint32_t a=0,b=0;
+    if(j->slot!=NONE){
         rc=node_read(h,g,ROOT,&root,raw);if(rc!=IFS_FS_OK)return rc;
         if(j->slot>=root.size/D)return IFS_FS_CORRUPT;
         rc=rd(h,dir_at(&root,j->slot),dir,D);if(rc!=IFS_FS_OK)return rc;
-        if(!eq(dir,j->old_dir,D) && !eq(dir,j->new_dir,D))return IFS_FS_CORRUPT;
-        uint32_t a=get16(j->old_dir),b=get16(j->new_dir);
-        if((a && a!=j->inode) || (b && b!=j->inode) || (!a && !b) ||
-           (b && !valid_name(j->new_dir+2,namelen(j->new_dir+2,MAXNAME))))
-            return IFS_FS_CORRUPT;
-    } else if(!old.ino || !newnode.ino)return IFS_FS_CORRUPT;
-    if(!newnode.ino) {
-        rc=durable(h,dir_at(&root,j->slot),j->new_dir,D);
+        if(!eq(dir,j->old_dir,D))return IFS_FS_CORRUPT;
+        a=get16(j->old_dir);b=get16(j->new_dir);
+        if((a&&a!=j->inode)||(b&&b!=j->inode)||(!a&&!b)||
+           (b&&!valid_name(j->new_dir+2,namelen(j->new_dir+2,MAXNAME))))return IFS_FS_CORRUPT;
+        if(a&&!b){
+            if(!old.ino||old.links!=(n.ino?n.links:0u)+1u)return IFS_FS_CORRUPT;
+            rc=durable(h,dir_at(&root,j->slot),j->new_dir,D);
+            if(rc!=IFS_FS_OK)return rc;
+        }else if(!a&&b){
+            if(!n.ino||n.links!=(old.ino?old.links:0u)+1u)return IFS_FS_CORRUPT;
+        }else if(!old.ino||!n.ino||old.links!=n.links)return IFS_FS_CORRUPT;
+    }else if(!old.ino||!n.ino||old.links!=n.links)return IFS_FS_CORRUPT;
+    if(!eq(j->old_inode,j->new_inode,I)){
+        rc=durable(h,inode_at(j->inode),j->new_inode,I);
         if(rc!=IFS_FS_OK)return rc;
     }
-    rc=durable(h,inode_at(j->inode),j->new_inode,I);
-    if(rc!=IFS_FS_OK)return rc;
-    if(newnode.ino && j->slot!=NONE) {
-        rc=durable(h,dir_at(&root,j->slot),j->new_dir,D);
-        if(rc!=IFS_FS_OK)return rc;
-    }
-    return write_journal(h,g,NULL);
+    if(b&&!eq(j->old_dir,j->new_dir,D))
+        return durable(h,dir_at(&root,j->slot),j->new_dir,D);
+    return IFS_FS_OK;
 }
 static void info(IfsFsVolumeInfoV2 *o)
 {
@@ -686,50 +473,35 @@ static void drop_plan(void)
     if(s.plan)s.h.release(s.h.context,s.plan);
     s.plan=NULL;s.plan_token=0;
 }
-static int refresh(void)
+static int refresh_media(uint64_t *repaired)
 {
     Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
     if(!nodes)return IFS_FS_NO_MEMORY;
-    uint8_t *map=NULL;int rc=scan(&s.h,&s.g,nodes,&map,&s.free_blocks);
+    uint8_t *map=NULL;int rc=scan_media(&s.h,&s.g,nodes,&map,&s.free_blocks,repaired);
     if(rc==IFS_FS_OK)s.root=nodes[ROOT];
     if(map)s.h.release(s.h.context,map);
     s.h.release(s.h.context,nodes);return rc;
 }
+static int refresh(void){return refresh_media(NULL);}
 static int commit(Intent *j)
 {
-    int rc=IFS_FS_OK;
-    if(!j->kind) {
-        Node n;rc=decode(&s.g,j->inode,j->new_inode,&n);
-        if(rc==IFS_FS_OK){rc=hash_data(&s.h,&n,&j->digest);if(rc!=IFS_FS_OK)return rc;}
-        else if(rc!=IFS_FS_NOT_FOUND)return rc;
-    }
-    unsigned clean=s.journal;
-    s.journal=PROVIDER_PENDING;
-    rc=write_journal(&s.h,&s.g,j);
-    if(rc!=IFS_FS_OK) {
-        uint8_t raw[B];Geometry g;Intent observed;unsigned state;
-        if(geometry(&s.h,raw,&g)==IFS_FS_OK &&
-           decode_journal(&s.h,raw,&g,&observed,&state)==IFS_FS_OK && !pending(state))
-            s.journal=state;
-        return rc;
-    }
-    rc=replay(&s.h,&s.g,j);
-    if(rc==IFS_FS_OK && j->kind==2u) {
+    s.journal=STATE_MUTATION_PENDING;
+    int rc=publish_intent(&s.h,&s.g,j);
+    if(rc==IFS_FS_OK&&j->kind==2u){
         uint8_t raw[B];Geometry actual;
-        rc=geometry(&s.h,raw,&actual);
-        if(rc==IFS_FS_OK)s.g=actual;
+        rc=geometry(&s.h,raw,&actual);if(rc==IFS_FS_OK)s.g=actual;
     }
     if(rc==IFS_FS_OK)rc=refresh();
-    if(rc==IFS_FS_OK)s.journal=clean;
+    if(rc==IFS_FS_OK)s.journal=STATE_CLEAN;
     return rc;
 }
 static int probe_impl(const IfsFsHostRuntimeV2 *h,uint32_t *variant)
 {
     if(!variant)return IFS_FS_INVALID;
     *variant=0;
-    uint8_t raw[B];Geometry g;Intent j;unsigned state;
+    uint8_t raw[B];Geometry g;unsigned state;
     int rc=geometry(h,raw,&g);
-    if(rc==IFS_FS_OK)rc=decode_journal(h,raw,&g,&j,&state);
+    if(rc==IFS_FS_OK)rc=decode_state(raw,&g,&state);
     if(rc==IFS_FS_OK)*variant=1u;
     return rc;
 }
@@ -738,27 +510,24 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
     if(!v || !o || o->structure_bytes<sizeof *o)return IFS_FS_INVALID;
     *v=NULL;
     if(mount_generation==UINTPTR_MAX)return IFS_FS_NO_SPACE;
-    uint8_t raw[B];Geometry g;Intent j;unsigned state;
+    uint8_t raw[B];Geometry g;unsigned state;
     int rc=geometry(h,raw,&g);if(rc!=IFS_FS_OK)return rc;
-    rc=decode_journal(h,raw,&g,&j,&state);if(rc!=IFS_FS_OK)return rc;
+    rc=decode_state(raw,&g,&state);if(rc!=IFS_FS_OK)return rc;
     s.recovered=0u;
-    if(pending(state)) {
+    if(pending(state)){
         if(!writable(h))return IFS_FS_ACCESS;
-        rc=state==NATIVE_PENDING?native_recover(h,&g,raw):
-            (state==FOREIGN_PREPARING || state==EXTERNAL_PREPARING)?write_journal(h,&g,NULL):replay(h,&g,&j);
-        if(rc!=IFS_FS_OK)return rc;
+        rc=native_recover(h,&g,raw);if(rc!=IFS_FS_OK)return rc;
         s.recovered=1u;
-        /* Replay may have changed the volume end. Never publish the
-         * geometry obtained before transaction recovery. */
         rc=geometry(h,raw,&g);if(rc!=IFS_FS_OK)return rc;
-        rc=decode_journal(h,raw,&g,&j,&state);if(rc!=IFS_FS_OK)return rc;
+        rc=decode_state(raw,&g,&state);if(rc!=IFS_FS_OK)return rc;
         if(pending(state))return IFS_FS_CORRUPT;
     }
     zero(&s.h,sizeof s.h);
     size_t bytes=h->structure_bytes<sizeof s.h?h->structure_bytes:sizeof s.h;
     copy(&s.h,h,bytes);s.h.structure_bytes=(uint32_t)bytes;
     s.g=g;s.journal=state;
-    rc=refresh();if(rc!=IFS_FS_OK){zero(&s.h,sizeof s.h);return rc;}
+    rc=refresh_media(writable(h)?&s.recovered:NULL);
+    if(rc!=IFS_FS_OK){zero(&s.h,sizeof s.h);return rc;}
     s.token=++mount_generation;info(o);*v=(void *)s.token;return IFS_FS_OK;
 }
 static int unmount_impl(void *v)
@@ -1313,11 +1082,11 @@ static int execute_impl(void *v,void *token,uint64_t *moved)
         s.h.release(s.h.context,map);
         if(!free)return IFS_FS_CORRUPT;
         if(step->to<step->from) {
-            unsigned clean=s.journal;s.journal=NATIVE_PENDING;
+            s.journal=STATE_NATIVE_PENDING;
             rc=native_shift(&s.h,&s.g,&f,j.old_inode,step->from,step->to);
             if(rc==IFS_FS_OK)rc=refresh();
             if(rc!=IFS_FS_OK)return rc;
-            s.journal=clean;*moved+=f.size;continue;
+            s.journal=STATE_CLEAN;*moved+=f.size;continue;
         }
         rc=copy_extent(&f,step->to,step->count);
         if(rc==IFS_FS_OK)rc=barrier(&s.h);
@@ -1352,21 +1121,19 @@ static int recover_impl(void *v,uint32_t flags,uint64_t *repaired)
     if(!live(v) || flags)return IFS_FS_INVALID;
     if(!writable(&s.h))return IFS_FS_ACCESS;
     if(s.plan)return IFS_FS_BUSY;
-    uint8_t raw[B];Geometry g;Intent j;unsigned state;
+    uint8_t raw[B];Geometry g;unsigned state;
     int rc=geometry(&s.h,raw,&g);if(rc!=IFS_FS_OK)return rc;
-    rc=decode_journal(&s.h,raw,&g,&j,&state);if(rc!=IFS_FS_OK)return rc;
-    if(pending(state)) {
-        rc=state==NATIVE_PENDING?native_recover(&s.h,&g,raw):
-            (state==FOREIGN_PREPARING || state==EXTERNAL_PREPARING)?write_journal(&s.h,&g,NULL):replay(&s.h,&g,&j);
-        if(rc!=IFS_FS_OK)return rc;
+    rc=decode_state(raw,&g,&state);if(rc!=IFS_FS_OK)return rc;
+    if(pending(state)){
+        rc=native_recover(&s.h,&g,raw);if(rc!=IFS_FS_OK)return rc;
         ++s.recovered;
         rc=geometry(&s.h,raw,&g);if(rc!=IFS_FS_OK)return rc;
-        rc=decode_journal(&s.h,raw,&g,&j,&state);if(rc!=IFS_FS_OK)return rc;
+        rc=decode_state(raw,&g,&state);if(rc!=IFS_FS_OK)return rc;
         if(pending(state))return IFS_FS_CORRUPT;
     }
-    s.g=g;
-    rc=refresh();if(rc!=IFS_FS_OK)return rc;
-    s.journal=state;*repaired=s.recovered;s.recovered=0;return IFS_FS_OK;
+    s.g=g;rc=refresh_media(&s.recovered);if(rc!=IFS_FS_OK)return rc;
+    rc=barrier(&s.h);if(rc!=IFS_FS_OK)return rc;
+    s.journal=STATE_CLEAN;*repaired=s.recovered;s.recovered=0;return IFS_FS_OK;
 }
 static int query_impl(void *v,IfsFsVolumeInfoV2 *o)
 {

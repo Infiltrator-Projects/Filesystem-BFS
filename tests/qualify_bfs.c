@@ -263,8 +263,12 @@ static void crashes(void)
                 memcpy(d->image,original,SIZE);memcpy(d->durable,original,SIZE);
                 d->fail=0;v=mount(&h);d->events=0;d->fail=fault;
                 assert(mutation(v,op,patch)!=IFS_FS_OK);assert(core->unmount(v)==IFS_FS_OK);
-                memcpy(d->image,d->durable,SIZE);d->fail=0;v=mount(&h);
-                outcome(v,op,before,after);oracle(d,v);
+                memcpy(d->image,d->durable,SIZE);d->fail=0;
+                /* Even interrupted ordinary mutations may not borrow native
+                 * sanity words or superblock padding. */
+                for(unsigned k=12;k<=24;k+=4)assert(u32(d->image+k)==UINT32_MAX);
+                for(unsigned k=40;k<B;k++)assert(!d->image[k]);
+                v=mount(&h);outcome(v,op,before,after);oracle(d,v);
                 assert(core->unmount(v)==IFS_FS_OK);++total;
             }
         }
@@ -355,6 +359,27 @@ static void native_compaction(void)
     printf("PASS: four SCO sanity-word states and %u native compaction write/flush failures\n",limit);
 }
 
+
+/* Real foreign padding is opaque, even when it resembles a retired
+ * signature. No provider mutation may change it. */
+static void foreign_padding(void)
+{
+    Disk *d=&disks[0];fresh(d,B,"OPAQUE");
+    for(unsigned k=40;k<B;k++)d->image[k]=(unsigned char)(k*71u+3u);
+    memcpy(d->image+64,"IFSBFS2",7);memcpy(d->durable,d->image,SIZE);
+    unsigned char padding[B-40];memcpy(padding,d->image+40,sizeof padding);
+    IfsFsHostRuntimeV2 h=host(d);void *v=mount(&h);
+    assert(core->create(v,"/X",1)==0&&core->truncate(v,"/X",900)==0);
+    assert(meta->hardlink(v,"/X","/Y")==0&&core->rename(v,"/Y","/Z")==0);
+    assert(core->remove(v,"/X")==0&&vol->set_label(v,"OTHER")==0);
+    assert(vol->resize(v,SIZE/2,0)==0&&core->unmount(v)==0);
+    assert(!memcmp(padding,d->image+40,sizeof padding));
+    for(unsigned k=12;k<=24;k+=4)assert(u32(d->image+k)==UINT32_MAX);
+    v=mount(&h);uint64_t len=0;assert(stat_size(v,"/Z",&len)==0&&len==900);
+    assert(core->unmount(v)==0&&!memcmp(padding,d->image+40,sizeof padding));
+    puts("PASS: opaque foreign superblock padding preserved across all mutations");
+}
+
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IONBF,0);assert(argc==2);void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
@@ -372,6 +397,6 @@ int main(int argc,char **argv)
     assert(core&&vol&&handles&&meta&&allocation&&defrag&&profiles);
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
     puts("PASS: canonical V2 ABI discovery");
-    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();
+    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
 }
