@@ -620,6 +620,37 @@ static void native_names_and_replace(void)
     puts("PASS: independent native name, replacement rename and directory access time");
 }
 
+
+static void growth_intelligence(void)
+{
+    Disk *d=&disks[0];fresh(d,B,"SMART");IfsFsHostRuntimeV2 h=host(d);void *v=mount(&h);
+    assert(u32(d->image+4)==B+(SIZE/B/100u)*64u);
+    static unsigned char data[140*B],got[140*B];
+    memset(data,0x62,sizeof data);
+    assert(core->create(v,"/FILL",1)==0);
+    IfsFsVolumeInfoV2 info={.structure_bytes=sizeof info};assert(vol->query(v,&info)==0);
+    assert(core->truncate(v,"/FILL",info.free_bytes-260*B)==0);
+    assert(core->create(v,"/A",1)==0&&core->write(v,"/A",0,data,60*B)==0);
+    assert(core->create(v,"/B",1)==0&&core->truncate(v,"/B",100*B)==0);
+    assert(vol->query(v,&info)==0&&info.free_bytes==100*B);
+    memset(data+60*B,0x91,80*B);
+    assert(core->write(v,"/A",60*B,data+60*B,80*B)==0);
+    assert(core->read(v,"/A",0,got,sizeof got)==0&&!memcmp(data,got,sizeof got));
+    memset(got,1,100*B);assert(core->read(v,"/B",0,got,100*B)==0);
+    for(unsigned i=0;i<100*B;i++)assert(!got[i]);
+    assert(vol->query(v,&info)==0&&info.free_bytes==20*B);
+    oracle(d,v);assert(core->unmount(v)==0);
+    fresh(d,B,"TRUNC");h=host(d);v=mount(&h);
+    assert(core->create(v,"/LARGE",1)==0&&core->truncate(v,"/LARGE",500*B)==0);
+    assert(core->create(v,"/SMALL",1)==0&&core->truncate(v,"/SMALL",10*B)==0);
+    IfsFsExtentV2 before={0},after={0};uint32_t count=0;
+    assert(defrag->map(v,"/LARGE",0,&before,1,&count)==0);
+    assert(core->truncate(v,"/LARGE",0)==0);
+    assert(defrag->map(v,"/SMALL",0,&after,1,&count)==0&&before.physical_offset==after.physical_offset);
+    oracle(d,v);assert(core->unmount(v)==0);
+    puts("PASS: two-stage growth relocation, adaptive inode geometry and truncate-triggered compaction");
+}
+
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IONBF,0);assert(argc==2||(argc>=5&&!strcmp(argv[2],"--image")));void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
@@ -639,6 +670,6 @@ int main(int argc,char **argv)
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
     if(argc!=2){image_exchange(argc,argv);assert(dlclose(lib)==0);return 0;}
     puts("PASS: canonical V2 ABI discovery");
-    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();native_names_and_replace();
+    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();native_names_and_replace();growth_intelligence();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
 }

@@ -875,6 +875,20 @@ static int compact_now(void *v)
     if(rc==IFS_FS_OK)rc=verify_impl(v,p);
     drop_plan();return rc;
 }
+/* The original compaction heuristic applies when a large extent is freed
+ * immediately before the only remaining small final file. */
+static int compact_released(void *v,const Node *f)
+{
+    if(blocks(f)<500u)return IFS_FS_OK;
+    Node next={0};unsigned following=0;
+    for(uint32_t ino=ROOT;ino<=s.g.maxino;++ino){
+        Node peer;uint8_t raw[I];int rc=node_read(&s.h,&s.g,ino,&peer,raw);
+        if(rc==IFS_FS_NOT_FOUND)continue;
+        if(rc!=IFS_FS_OK)return rc;
+        if(peer.first>f->last){next=peer;++following;}
+    }
+    return following==1u&&next.first==f->last+1u&&blocks(&next)<=10u?compact_now(v):IFS_FS_OK;
+}
 static int remove_impl(void *v,const char *path)
 {
     int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
@@ -892,17 +906,7 @@ static int remove_impl(void *v,const char *path)
     rc=commit(&j);if(rc!=IFS_FS_OK)return rc;
     /* Original SCO heuristic: reclaim a large gap followed only by a
      * small final file. The unlink is already durable before compaction. */
-    if(f.links==1u&&!deferred&&blocks(&f)>=500u){
-        Node next={0};unsigned following=0;
-        for(uint32_t ino=ROOT;ino<=s.g.maxino;++ino){
-            Node peer;uint8_t raw[I];rc=node_read(&s.h,&s.g,ino,&peer,raw);
-            if(rc==IFS_FS_NOT_FOUND)continue;
-            if(rc!=IFS_FS_OK)return rc;
-            if(peer.first>f.last){next=peer;++following;}
-        }
-        if(following==1u&&blocks(&next)<=10u)return compact_now(v);
-    }
-    return IFS_FS_OK;
+    return f.links==1u&&!deferred?compact_released(v,&f):IFS_FS_OK;
 }
 static int rename_impl(void *v,const char *oldpath,const char *newpath)
 {
@@ -965,7 +969,22 @@ static int write_inode(void *v,uint32_t inode,uint64_t at,const void *p,
         if(!target&&extend)target=f.first;
         s.h.release(s.h.context,map);
         if(target){allocated=target==f.first&&oldcount>count?oldcount:count;break;}
-        if(attempt||s.free_blocks+(uint64_t)oldcount<count)return IFS_FS_NO_SPACE;
+        if(s.free_blocks+(uint64_t)oldcount<count||attempt>=2u)return IFS_FS_NO_SPACE;
+        if(!attempt){rc=compact_now(v);if(rc!=IFS_FS_OK)return rc;continue;}
+        /* The canonical algorithm needs scratch space for the OLD extent,
+         * not the entire enlarged file. Move it to the free tail, pack the
+         * remaining gap, then grow at the end. Preserve all allocated bytes. */
+        if(!oldcount||s.free_blocks<oldcount)return IFS_FS_NO_SPACE;
+        uint32_t scratch=s.g.total-(uint32_t)s.free_blocks;
+        rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
+        int tail_free=range_free(&s.g,map,scratch,oldcount);
+        s.h.release(s.h.context,map);if(!tail_free)return IFS_FS_NO_SPACE;
+        rc=copy_extent(&f,scratch,oldcount);if(rc==IFS_FS_OK)rc=barrier(&s.h);
+        if(rc!=IFS_FS_OK)return rc;
+        j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
+        put32(j.new_inode+4,scratch);put32(j.new_inode+8,scratch+oldcount-1u);
+        put32(j.new_inode+12,(uint32_t)((uint64_t)scratch*B+f.size-1u));
+        rc=commit(&j);if(rc!=IFS_FS_OK)return rc;
         rc=compact_now(v);if(rc!=IFS_FS_OK)return rc;
     }
     if((uint64_t)target*B+size-1u>UINT32_MAX)return IFS_FS_NO_SPACE;
@@ -1003,7 +1022,8 @@ static int truncate_inode(void *v,uint32_t inode,uint64_t bytes)
     if(bytes>f.size)return write_inode(v,inode,f.size,NULL,(uint32_t)(bytes-f.size),1);
     j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
     new_extent(j.new_inode,bytes?f.first:0u,(uint32_t)bytes);
-    return commit(&j);
+    rc=commit(&j);if(rc!=IFS_FS_OK)return rc;
+    return bytes==0?compact_released(v,&f):IFS_FS_OK;
 }
 static int truncate_impl(void *v,const char *path,uint64_t bytes)
 {
@@ -1329,7 +1349,8 @@ static int format_native(const IfsFsHostRuntimeV2 *h,uint32_t variant,
     if((variant!=0u && variant!=1u) || flags)return IFS_FS_UNSUPPORTED;
     uint32_t len=0u;
     if(label){while(len<=6u && label[len])++len;if(len>6u)return IFS_FS_INVALID;}
-    if(!inodes)inodes=NATIVE_INODES;
+    if(!inodes){uint64_t suggested=h->volume_bytes/B/100u;
+        inodes=suggested>NATIVE_INODES?NATIVE_INODES:suggested?(uint32_t)suggested:1u;}
     if(inodes>NATIVE_INODES)return IFS_FS_INVALID;
     if(!name)name="BFS";
     uint32_t namelen=0u;while(namelen<=6u&&name[namelen])++namelen;
@@ -1638,7 +1659,7 @@ static int format_profile(IfsFsFormatProfileV2 *p)
         .flags=IFS_FS_FORMAT_ACCEPTS_LABEL|IFS_FS_FORMAT_REQUIRE_CHECK,
         .format_variant=1u,.probe_variant=1u,.exact_block_bytes=B,
         .layout=IFS_FS_LAYOUT_CONTIGUOUS_FILE,
-        .minimum_bytes=(uint64_t)(1u+NATIVE_INODES*I/B+2u*ROOT_BLOCKS)*B,
+        .minimum_bytes=(uint64_t)(2u+2u*ROOT_BLOCKS)*B,
         .recommended_bytes=2u*1024u*1024u,
         .maximum_bytes=NATIVE_MAX_BYTES};
     return IFS_FS_OK;
