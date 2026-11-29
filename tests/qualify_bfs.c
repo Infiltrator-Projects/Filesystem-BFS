@@ -721,6 +721,68 @@ static void inode_and_append(void)
     puts("PASS: native inode counts, serialized append and deferred-reclamation accounting");
 }
 
+
+/* The simplification must reduce actual resource use, not just the source
+ * count. Track only this host's allocations; the original qualification
+ * still uses its unmodified independent disk and byte-model oracles. */
+static size_t allocation_peak;
+static unsigned allocation_calls;
+static void *tracked_allocate(void *ctx,size_t n)
+{
+    (void)ctx;++allocation_calls;
+    if(n>allocation_peak)allocation_peak=n;
+    return malloc(n);
+}
+static void simplification_resources(void)
+{
+    Disk *d=&disks[0];fresh(d,B,"SIMPLE");IfsFsHostRuntimeV2 h=host(d);
+    h.allocate=tracked_allocate;
+    IfsFsFormatRequestV2 req={.structure_bytes=sizeof req,.variant=1,.inode_count=512,.label="SIMPLE"};
+    assert(options->format_options(&h,&req)==0);
+    void *v=mount(&h);
+    for(unsigned i=0;i<65;i++){
+        char path[16];name(path,i);assert(core->create(v,path,1)==0);
+    }
+    assert(core->remove(v,"/F05")==0&&core->remove(v,"/F33")==0);
+    assert(core->truncate(v,"/F06",1024)==0&&core->truncate(v,"/F64",1536)==0);
+    unsigned reads=d->reads;uint64_t size=0;
+    assert(stat_size(v,"/F64",&size)==0&&size==1536);
+    unsigned lookup_reads=d->reads-reads;
+    /* 67 visible slots occupy three 512-byte directory blocks, plus the
+     * requested inode. Do not regress to one host read per slot. */
+    assert(lookup_reads<=4);
+    void *dir=NULL;assert(handles->open_dir(v,"/",&dir)==0);
+    char indexed[16],streamed[16];
+    IfsFsEntryV2 a={.structure_bytes=sizeof a,.name=indexed,.name_capacity=sizeof indexed};
+    IfsFsEntryV2 z={.structure_bytes=sizeof z,.name=streamed,.name_capacity=sizeof streamed};
+    for(unsigned i=0;i<63;i++){
+        assert(core->directory_entry(v,"/",i,&a)==0);
+        assert(handles->next_dir(v,dir,&z)==0&&!strcmp(indexed,streamed)&&a.size_bytes==z.size_bytes);
+    }
+    assert(core->directory_entry(v,"/",63,&a)==IFS_FS_END);
+    assert(handles->next_dir(v,dir,&z)==IFS_FS_END&&handles->close_dir(v,dir)==0);
+    IfsFsAllocationRangeV2 page[3];uint32_t count=0;
+    reads=d->reads;allocation_calls=0;
+    for(unsigned i=0;i<100;i++)assert(allocation->map(v,0,page,3,&count)==0&&count);
+    assert(d->reads==reads&&!allocation_calls);
+    allocation_peak=0;void *plan=NULL;uint64_t moved=0;
+    assert(defrag->plan(v,"/",0,&plan)==0);
+    size_t peak=allocation_peak;
+    /* Old plan allocated 26,692 bytes alone. No allocation in this plan
+     * construction should need even 16 KiB after consolidation. */
+    assert(peak<16384u);
+    assert(defrag->execute(v,plan,&moved)==0&&defrag->verify(v,plan)==0);
+    defrag->release_plan(v,plan);oracle(d,v);assert(core->unmount(v)==0);
+    /* Nonexclusive readers must still scan media, not borrow another
+     * session's bitmap or hold an invalid pointer across an operation. */
+    h.capabilities=IFS_FS_HOST_READ_ONLY;h.write_at=NULL;h.flush=NULL;
+    v=mount(&h);reads=d->reads;allocation_calls=0;
+    assert(allocation->map(v,0,page,3,&count)==0&&count);
+    assert(d->reads>reads&&allocation_calls);
+    oracle(d,v);assert(core->unmount(v)==0);
+    printf("PASS: consolidated directory walk %u host reads, zero-allocation cached queries, largest planning allocation %zu bytes\n",lookup_reads,peak);
+}
+
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IONBF,0);assert(argc==2||(argc>=5&&!strcmp(argv[2],"--image")));void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
@@ -741,6 +803,6 @@ int main(int argc,char **argv)
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
     if(argc!=2){image_exchange(argc,argv);assert(dlclose(lib)==0);return 0;}
     puts("PASS: canonical V2 ABI discovery");
-    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();native_names_and_replace();growth_intelligence();cached_accounting();inode_and_append();
+    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();native_names_and_replace();growth_intelligence();cached_accounting();inode_and_append();simplification_resources();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
 }
