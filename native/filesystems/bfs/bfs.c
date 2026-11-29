@@ -3,8 +3,9 @@
  * Native Common V2 implementation of the fixed little-endian disk
  * structures. BFS has contiguous file allocations by design: ordinary
  * defrag compacts inter-file holes; growth reserves adjacent free blocks.
- * The formatter reserves a persistent redo record. Ordinary BFS volumes
- * may borrow unused padding for a single transaction and return it intact.
+ * Newly formatted media have native clean superblocks, without a private
+ * persistent signature. Existing provider journal media remain recoverable.
+ * Temporary redo records are a provider recovery mechanism, not SCO fsck.
  */
 #include <infiltratr/filesystem_module_v2.h>
 #include <stdint.h>
@@ -672,6 +673,14 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
     copy(&s.h,h,bytes);s.h.structure_bytes=(uint32_t)bytes;
     s.g=g;s.journal=state;
     rc=refresh();if(rc!=IFS_FS_OK){zero(&s.h,sizeof s.h);return rc;}
+    if(state==PROVIDER_CLEAN && writable(h)) {
+        /* The decoded clean legacy record is ours, not foreign padding.
+         * Convert it only after complete native ownership validation. */
+        rc=rd(h,0,raw,B);
+        if(rc==IFS_FS_OK) {zero(raw+JOFF,JLEN);rc=durable(h,0,raw,B);}
+        if(rc!=IFS_FS_OK){zero(&s.h,sizeof s.h);return rc;}
+        s.journal=FOREIGN_CLEAN;
+    }
     s.token=++mount_generation;info(o);*v=(void *)s.token;return IFS_FS_OK;
 }
 static int unmount_impl(void *v)
@@ -761,7 +770,10 @@ static int metadata_get_impl(void *v,const char *path,IfsFsMetadataV2 *metadata)
         .accessed_ns=(int64_t)get32(raw+36)*INT64_C(1000000000),
         .modified_ns=(int64_t)get32(raw+40)*INT64_C(1000000000),
         .changed_ns=(int64_t)get32(raw+44)*INT64_C(1000000000),
-        .mode=get32(raw+20),.owner=get32(raw+24),.group=get32(raw+28)};
+        /* Native vnode type is authoritative; historical mode words can
+         * contain unrelated high bits. Export a canonical Common V2 mode. */
+        .mode=(get32(raw+20)&07777u)|(node.type==2u?0040000u:0100000u),
+        .owner=get32(raw+24),.group=get32(raw+28)};
     return IFS_FS_OK;
 }
 static int metadata_set_impl(void *v,const char *path,const IfsFsMetadataV2 *metadata)
@@ -794,7 +806,8 @@ static int metadata_set_impl(void *v,const char *path,const IfsFsMetadataV2 *met
     if(metadata->mask&IFS_FS_METADATA_MODE) {
         uint32_t kind=metadata->mode&0170000u;
         if(kind!=(node.type==2u?0040000u:0100000u))return IFS_FS_INVALID;
-        put32(intent.new_inode+20,metadata->mode);
+        /* Write only meaningful permission and native type bits. */
+        put32(intent.new_inode+20,metadata->mode&0177777u);
     }
     if(metadata->mask&IFS_FS_METADATA_OWNER)put32(intent.new_inode+24,metadata->owner);
     if(metadata->mask&IFS_FS_METADATA_GROUP)put32(intent.new_inode+28,metadata->group);
@@ -1386,7 +1399,8 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,
     zero(raw,B);put32(raw,MAGIC);put32(raw+4,data*B);
     put32(raw+8,(uint32_t)(g.bytes-1u));
     copy(raw+28,"BFS",3u);if(label)copy(raw+34,label,len);
-    encode_journal(raw,&g,NULL);
+    /* Native clean sanity words; no persistent IFSBFS2 record in padding. */
+    for(uint32_t i=12u;i<=24u;i+=4u)put32(raw+i,NONE);
     rc=durable(h,0,raw,B);if(rc!=IFS_FS_OK)return rc;
     uint32_t observed=0;
     return probe_impl(h,&observed)==IFS_FS_OK && observed==1u?IFS_FS_OK:IFS_FS_CORRUPT;

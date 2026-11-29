@@ -83,6 +83,9 @@ static void oracle(Disk *d,void *v)
 {
     const unsigned char *a=d->image;
     assert(u32(a)==0x1badfaceu);
+    /* Every successful transaction must leave canonical clean media. */
+    for(unsigned i=12;i<=24;i+=4)assert(u32(a+i)==UINT32_MAX);
+    for(unsigned i=40;i<B;i++)assert(!a[i]);
     uint32_t start=u32(a+4),end=u32(a+8)+1u;
     assert(start>=B+64&&start<end&&end<=SIZE&&!(end%B));
     unsigned char map[SIZE/B]={0};uint32_t refs[SIZE/B]={0};
@@ -198,6 +201,13 @@ static void handles_and_metadata(void)
     assert(core->unmount(v)==IFS_FS_OK&&core->unmount(w)==IFS_FS_OK);
     v=mount(&h);assert(meta->get(v,"/B",&m)==IFS_FS_OK&&m.owner==123);
     assert(core->remove(v,"/B")==IFS_FS_OK);assert(core->unmount(v)==IFS_FS_OK);
+    /* Historical inode mode bits may be garbage; vnode type controls kind. */
+    fresh(&disks[0],B,"MODE");h=host(&disks[0]);v=mount(&h);
+    assert(core->create(v,"/MODE",1)==IFS_FS_OK&&core->unmount(v)==IFS_FS_OK);
+    p32(disks[0].image+B+64+20,0xf0f0f1a4u);
+    v=mount(&h);m.structure_bytes=sizeof m;
+    assert(meta->get(v,"/MODE",&m)==IFS_FS_OK&&m.mode==(0100000u|0644u));
+    assert(core->unmount(v)==IFS_FS_OK);
     puts("PASS: handles, stale/cross-volume tokens, hard links, metadata, rename, busy unmount and persistence");
 }
 /* A crash may leave the complete pre-transaction or post-transaction
