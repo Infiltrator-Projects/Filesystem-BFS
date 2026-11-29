@@ -19,3 +19,5 @@ The public Common V2 API is the sole filesystem interface under test. The previo
 No test may waive failure, substitute a kernel filesystem implementation for the provider, or infer success from an unexecuted test. The independent formatter in the existing workflow is a test oracle only.
 
 Still separate from this automated scope: physical-device power-cut/tear and endurance trials; original UnixWare runtime execution; concurrent thread scheduling and sustained fuzzing; actual BOOT/UEFI execution and performance thresholds. The documented native formatter maximum is 128 MiB, not 4 GiB. This document specifies tests, not a claim that any run has passed.
+
+The v0.1.4 qualification adds the two-stage growth case and fault matrix, native inode counts and serialized append, adaptive formatting, truncate-triggered compaction and exact host-read-count gates. Independent check must still detect corruption introduced into media after mount even when allocation queries use a validated cache.

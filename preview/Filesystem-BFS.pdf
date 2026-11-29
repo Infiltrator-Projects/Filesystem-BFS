@@ -3,7 +3,7 @@
 << /Type /Catalog /Pages 2 0 R >>
 endobj
 2 0 obj
-<< /Type /Pages /Count 16 /Kids [6 0 R 8 0 R 10 0 R 12 0 R 14 0 R 16 0 R 18 0 R 20 0 R 22 0 R 24 0 R 26 0 R 28 0 R 30 0 R 32 0 R 34 0 R 36 0 R] >>
+<< /Type /Pages /Count 17 /Kids [6 0 R 8 0 R 10 0 R 12 0 R 14 0 R 16 0 R 18 0 R 20 0 R 22 0 R 24 0 R 26 0 R 28 0 R 30 0 R 32 0 R 34 0 R 36 0 R 38 0 R] >>
 endobj
 3 0 obj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
@@ -18,13 +18,13 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 7 0 R >>
 endobj
 7 0 obj
-<< /Length 2552 >>
+<< /Length 2707 >>
 stream
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
 1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 18 Tf 43 736 Td (Contents) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 712 Td (Native format and implementation reference - v0.1.3) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 712 Td (Native format and implementation reference - v0.1.4) Tj ET
 0.08 0.14 0.20 rg BT /F1 10 Tf 43 686 Td (1. Historical scope and design rationale) Tj ET
 0.08 0.14 0.20 rg BT /F1 10 Tf 528 686 Td (2) Tj ET
 0.08 0.14 0.20 rg BT /F1 10 Tf 43 665 Td (2. Physical layout and volume bounds) Tj ET
@@ -55,7 +55,9 @@ stream
 0.08 0.14 0.20 rg BT /F1 10 Tf 528 413 Td (15) Tj ET
 0.08 0.14 0.20 rg BT /F1 10 Tf 43 392 Td (15. Qualification evidence and remaining limits) Tj ET
 0.08 0.14 0.20 rg BT /F1 10 Tf 528 392 Td (16) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 1 / 16) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 371 Td (16. Allocation intelligence and in-memory accounting) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 371 Td (17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 1 / 17) Tj ET
 endstream
 endobj
 8 0 obj
@@ -75,7 +77,7 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (total free blocks exist. Internal file fragmentation is not an ordinary valid BFS state;) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (relocation and compaction move whole files without breaking contiguity. The provider does) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (not define a separate filesystem format.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 2 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 2 / 17) Tj ET
 endstream
 endobj
 10 0 obj
@@ -97,7 +99,7 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (and root directory are valid. A host transfer unit may differ from the 512-byte on-disk) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (unit: canonical Common V2 bounded byte I/O performs the necessary read-modify-write on a) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (larger logical host sector while exclusive ownership and durable flush remain mandatory.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 3 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 3 / 17) Tj ET
 endstream
 endobj
 12 0 obj
@@ -119,7 +121,7 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (slots+1. The independent implementation permits a partial inode-table block and rounds the) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (data start up for block allocation; check exact profile before writing. Preserve reserved) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (bytes on foreign media.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 4 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 4 / 17) Tj ET
 endstream
 endobj
 14 0 obj
@@ -139,7 +141,7 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (inode number must agree with its table slot. Root type is directory \(2\), regular files use) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (type 1. Slot zero values mark unused entries. The offset of inode i is 512+64*\(i-2\). A zero) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (start block identifies an empty file; the root cannot be empty.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 5 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 5 / 17) Tj ET
 endstream
 endobj
 16 0 obj
@@ -161,7 +163,7 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (not file content. All arithmetic involving L+1 must use at least 64 bits because the end) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (field can be 0xffffffff. Validate the entire inode and extent before reading even a single) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (byte.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 6 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 6 / 17) Tj ET
 endstream
 endobj
 18 0 obj
@@ -183,7 +185,7 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (are outside BFS's normal namespace. Do not treat names with embedded separators as nested) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (paths. The native implementation's formatter supplies root directory storage for a bounded) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (number of slots.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 7 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 7 / 17) Tj ET
 endstream
 endobj
 20 0 obj
@@ -204,7 +206,7 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (extent count separately from free-space fragmentation. A useful volume metric includes) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (largest free run, number of free runs and total free blocks. A map must describe actual) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (ownership, not guessed fill based on file size alone.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 8 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 8 / 17) Tj ET
 endstream
 endobj
 22 0 obj
@@ -224,7 +226,7 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (durable metadata publication. Deletion retires directory references before reclaiming) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (storage; link counts and free-slot reuse must stay consistent. Historical relocation) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (indicators are not a general-purpose write-ahead journal. No private journal is written.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 9 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 9 / 17) Tj ET
 endstream
 endobj
 24 0 obj
@@ -252,34 +254,36 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (provider preserves foreign superblock padding and uses the host's bounded byte-I/O helpers) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (on logical sectors of 512 bytes or larger. Independent BOOT, physical-media, test and) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 526 Td (release qualification remain separate.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 10 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 10 / 17) Tj ET
 endstream
 endobj
 26 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 27 0 R >>
 endobj
 27 0 obj
-<< /Length 2251 >>
+<< /Length 2530 >>
 stream
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
 1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (10. Infiltrator BFS: native formatter) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (The default formatter uses 512 inode slots and a 16-block allocated root extent with) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (initially 32 visible bytes. It reserves blocks 0 through 64 for metadata, then root blocks) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (65 through 80. Default minimum volume size is 97*512 = 49664 bytes; recommended 2 MiB;) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (maximum 128 MiB \(documented UnixWare limit\). The optional canonical Common V2 format) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (request accepts an explicit inode count from 1 through 512, including a partial final) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (inode-table block. Compute the first data byte as 512 + 64*count and the first data block) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (as ceil\(first data byte/512\). At least 32 blocks must remain after the rounded metadata) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (prefix. The six-byte filesystem name at offset 28 and the independent six-byte volume label) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (at offset 34 are separately configurable at format and on a writable mount. Empty fields) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 591 Td (are permitted and short fields are zero padded. It first invalidates the superblock,) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 578 Td (initializes inode and root regions, flushes, then publishes valid geometry and four clean) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 565 Td (native sanity words. The root contains dot and dot-dot. Unallocated payload need not be) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (erased by a filesystem format; secure erasure is a separate operation. The exact native) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (profile should be negotiated through Common V2 rather than hardcoded in a consumer.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 11 / 16) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (The formatter defaults to one inode per 100 volume blocks, clamped to 1 through 512, and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (uses explicit native inode counts when requested. For a 512-inode format it uses and a) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (16-block allocated root extent with initially 32 visible bytes. It reserves blocks 0) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (through 64 for metadata, then root blocks 65 through 80. Minimum default volume size is) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (34*512 = 17408 bytes; a 512-inode format needs at least 97*512 = 49664 bytes; recommended 2) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (MiB; maximum 128 MiB \(documented UnixWare limit\). The optional canonical Common V2 format) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (request accepts an explicit inode count from 1 through 512, including a partial final) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (inode-table block. Compute the first data byte as 512 + 64*count and the first data block) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (as ceil\(first data byte/512\). At least 32 blocks must remain after the rounded metadata) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 591 Td (prefix. The six-byte filesystem name at offset 28 and the independent six-byte volume label) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 578 Td (at offset 34 are separately configurable at format and on a writable mount. Empty fields) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 565 Td (are permitted and short fields are zero padded. It first invalidates the superblock,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (initializes inode and root regions, flushes, then publishes valid geometry and four clean) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (native sanity words. The root contains dot and dot-dot. Unallocated payload need not be) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 526 Td (erased by a filesystem format; secure erasure is a separate operation. The exact native) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 513 Td (profile should be negotiated through Common V2 rather than hardcoded in a consumer.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 11 / 17) Tj ET
 endstream
 endobj
 28 0 obj
@@ -301,14 +305,14 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (session. A read-only mount never attempts repair. Arbitrary damage is rejected. No private) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (record is stored anywhere on disk. Original UnixWare fsck does not promise general) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (link-count reconciliation.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 12 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 12 / 17) Tj ET
 endstream
 endobj
 30 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 31 0 R >>
 endobj
 31 0 obj
-<< /Length 2227 >>
+<< /Length 2730 >>
 stream
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
@@ -319,16 +323,20 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (readable after interruption; the final inode and clean words are published synchronously.) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (Upward relocation copies to free space and verifies bytes before publishing its inode.) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (Automatic compaction retries fragmented-space allocation and implements the original) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (large-delete/small-final-file heuristic. Growth policy 10 leaves adjacent free blocks, not) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (a private on-media reservation. Existing files may be overwritten in place if a spare copy) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (extent is unavailable; multi-sector in-place overwrite is not power-loss atomic. Original) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (replacement rename is ordered remove-then-rename, not a journalled atomic multi-record) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 591 Td (operation. With a host real-time clock, creation sets access/modification/change time,) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 578 Td (reads and directory enumeration update access time, namespace changes update root) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 565 Td (modification/change time, and content writes update modification/change time. Relocation) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (preserves timestamps. Without a clock, existing timestamps are preserved; explicit metadata) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (setters still accept representable timestamps.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 13 / 16) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (large-delete/small-final-file heuristic, including complete truncation. When a packed) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (volume has space for the old file but not its enlarged extent, the provider stages the old) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (extent at the free tail, compacts the resulting gap and extends the relocated file. Every) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (intermediate inode publication uses native BFS records and preserves allocated data. Growth) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 591 Td (policy 10 leaves adjacent free blocks, not a private on-media reservation. Existing files) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 578 Td (may be overwritten in place if a spare copy extent is unavailable; multi-sector in-place) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 565 Td (overwrite is not power-loss atomic. Original replacement rename is ordered) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (remove-then-rename, not a journalled atomic multi-record operation. With a host real-time) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (clock, creation sets access/modification/change time, reads and directory enumeration) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 526 Td (update access time, namespace changes update root modification/change time, and content) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 513 Td (writes update modification/change time. Relocation preserves timestamps. Without a clock,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 500 Td (existing timestamps are preserved; explicit metadata setters still accept representable) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 487 Td (timestamps.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 13 / 17) Tj ET
 endstream
 endobj
 32 0 obj
@@ -350,7 +358,7 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (and freestanding binaries, relocation, Test Media, BOOT, kernel and packages require) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (separate exact-source evidence. The repository README and qualification records establish) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (current status.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 14 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 14 / 17) Tj ET
 endstream
 endobj
 34 0 obj
@@ -384,7 +392,7 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 448 Td (https://github.com/Infiltrator-Projects/Filesystems/blob/101026021d9088d80b7f0f472d9061f0e2) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 435 Td (c688a3/native/filesystems/bfs/module/bfs_module.c) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 422 Td (.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 15 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 15 / 17) Tj ET
 endstream
 endobj
 36 0 obj
@@ -406,51 +414,83 @@ stream
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (interoperability must not be confused with a guarantee that all interrupted multi-record) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (operations are recoverable by original fsck. This manual does not claim an unavailable) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (original-runtime result.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 16 / 16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 16 / 17) Tj ET
+endstream
+endobj
+38 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 39 0 R >>
+endobj
+39 0 obj
+<< /Length 2604 >>
+stream
+0.06 0.15 0.23 rg 0 768 595 74 re f
+1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (16. Allocation intelligence and in-memory accounting) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (The exclusive writable mount retains the independently validated allocation bitmap and free) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (inode count. Ordinary metadata publication changes the durable native record first, then) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (applies the old/new extent delta, free-block delta and inode allocation delta under the) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (same provider gate. Failed publication leaves the session recovery-required. Resize and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (native overlapping compaction rebuild the accounting from media. Nonexclusive readers do) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (not reuse the writable allocation cache. The explicit integrity check reads real media) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (independently, compares the resulting allocation map and free space with the cache, and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (does not certify cached data alone. The inode table scanner reads eight 64-byte records per) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (512-byte block, and directory duplicate detection uses bounded hashing with exact name) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 591 Td (comparisons on collisions. Optional size-negotiated Common V2 suffixes expose total and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 578 Td (available native inodes and append under the same gate as EOF lookup. Positional writes) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 565 Td (retain their existing semantics. The automated test verifies 22 host reads to create and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (allocate a file with 512 inode slots, and 100 allocation queries without further media) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (reads. These are I/O-count tests, not a wall-clock benchmark. The growth regression) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 526 Td (validates the 60-to-140-block case and every observed interruption in the new relocation) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 513 Td (path. Actual original UnixWare runtime, physical sector-tear and UEFI qualification remain) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 500 Td (separate.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.4 | Native BFS | 17 / 17) Tj ET
 endstream
 endobj
 xref
-0 38
+0 40
 0000000000 65535 f 
 0000000009 00000 n 
 0000000058 00000 n 
-0000000220 00000 n 
-0000000290 00000 n 
-0000000365 00000 n 
-0000000433 00000 n 
-0000000579 00000 n 
-0000003182 00000 n 
-0000003328 00000 n 
-0000004635 00000 n 
-0000004783 00000 n 
-0000006418 00000 n 
-0000006566 00000 n 
-0000008130 00000 n 
-0000008278 00000 n 
-0000009609 00000 n 
-0000009757 00000 n 
-0000011320 00000 n 
-0000011468 00000 n 
-0000013027 00000 n 
-0000013175 00000 n 
-0000014637 00000 n 
-0000014785 00000 n 
-0000016127 00000 n 
-0000016275 00000 n 
-0000018662 00000 n 
-0000018810 00000 n 
-0000021113 00000 n 
-0000021261 00000 n 
-0000022834 00000 n 
-0000022982 00000 n 
-0000025261 00000 n 
-0000025409 00000 n 
-0000026866 00000 n 
-0000027014 00000 n 
-0000029924 00000 n 
-0000030072 00000 n 
+0000000227 00000 n 
+0000000297 00000 n 
+0000000372 00000 n 
+0000000440 00000 n 
+0000000586 00000 n 
+0000003344 00000 n 
+0000003490 00000 n 
+0000004797 00000 n 
+0000004945 00000 n 
+0000006580 00000 n 
+0000006728 00000 n 
+0000008292 00000 n 
+0000008440 00000 n 
+0000009771 00000 n 
+0000009919 00000 n 
+0000011482 00000 n 
+0000011630 00000 n 
+0000013189 00000 n 
+0000013337 00000 n 
+0000014799 00000 n 
+0000014947 00000 n 
+0000016289 00000 n 
+0000016437 00000 n 
+0000018824 00000 n 
+0000018972 00000 n 
+0000021554 00000 n 
+0000021702 00000 n 
+0000023275 00000 n 
+0000023423 00000 n 
+0000026205 00000 n 
+0000026353 00000 n 
+0000027810 00000 n 
+0000027958 00000 n 
+0000030868 00000 n 
+0000031016 00000 n 
+0000032574 00000 n 
+0000032722 00000 n 
 trailer
-<< /Size 38 /Root 1 0 R >>
+<< /Size 40 /Root 1 0 R >>
 startxref
-31630
+35378
 %%EOF
