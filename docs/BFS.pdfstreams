@@ -1,247 +1,297 @@
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 18 Tf 43 736 Td (Contents) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 711 Td (1. Historical scope and design rationale) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 695 Td (2. Physical layout and volume bounds) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 679 Td (3. Superblock field inventory) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 663 Td (4. Inode field inventory) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 647 Td (5. File length and exact address arithmetic) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 631 Td (6. Directory namespace and lookup) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 615 Td (7. Allocation, free space and fragmentation) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 599 Td (8. Original mutation and relocation model) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 583 Td (9. Infiltrator BFS: current source profile) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 567 Td (10. Infiltrator BFS: native formatter) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 551 Td (11. Infiltrator BFS: redo intent record) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 535 Td (12. Infiltrator BFS: durability and compaction) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 519 Td (13. Implementation and qualification boundary) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 503 Td (14. Interoperability and engineering acceptance) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 1) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 712 Td (Native format and implementation reference - v0.1.3) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 686 Td (1. Historical scope and design rationale) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 686 Td (2) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 665 Td (2. Physical layout and volume bounds) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 665 Td (3) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 644 Td (3. Superblock field inventory) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 644 Td (4) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 623 Td (4. Inode field inventory) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 623 Td (5) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 602 Td (5. File length and exact address arithmetic) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 602 Td (6) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 581 Td (6. Directory namespace and lookup) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 581 Td (7) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 560 Td (7. Allocation, free space and fragmentation) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 560 Td (8) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 539 Td (8. Original mutation and relocation model) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 539 Td (9) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 518 Td (9. Infiltrator BFS: current source profile) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 518 Td (10) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 497 Td (10. Infiltrator BFS: native formatter) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 497 Td (11) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 476 Td (11. Native metadata publication and recovery) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 476 Td (12) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 455 Td (12. Infiltrator BFS: durability and compaction) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 455 Td (13) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 434 Td (13. Implementation and qualification boundary) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 434 Td (14) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 413 Td (14. Interoperability and engineering acceptance) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 413 Td (15) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 392 Td (15. Qualification evidence and remaining limits) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 528 392 Td (16) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 1 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (1. Historical scope and design rationale) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (The SCO/UnixWare Boot File System is a small, flat, contiguous-allocation disk filesystem) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (for boot material. It is unrelated to the BeOS filesystem. Avoiding indirect blocks) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (simplifies boot-time loading and reduces metadata traversal. The cost is constrained) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (namespace capacity and external fragmentation: a large allocation may fail even when enough) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (total free blocks exist. Internal file fragmentation is not an ordinary valid BFS state;) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (relocation and compaction move whole files without breaking contiguity. Original media) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (should be distinguished from the Infiltrator-specific journalled profile described later.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 2) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (The SCO/UnixWare Boot File System is a small, flat, contiguous-allocation disk filesystem) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (for boot material. It is unrelated to the BeOS filesystem. Avoiding indirect blocks) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (simplifies boot-time loading and reduces metadata traversal. The cost is constrained) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (namespace capacity and external fragmentation: a large allocation may fail even when enough) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (total free blocks exist. Internal file fragmentation is not an ordinary valid BFS state;) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (relocation and compaction move whole files without breaking contiguity. The provider does) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (not define a separate filesystem format.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 2 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (2. Physical layout and volume bounds) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (BFS uses little-endian numeric fields, fixed 512-byte filesystem blocks, a superblock at) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (byte zero, and a fixed array of 64-byte inode slots beginning at byte 512. The data region) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (follows the inode table; the root directory is an ordinary allocated contiguous extent with) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (inode number 2. Interpret all offsets relative to the partition. Validate the total declared) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (length against the host length; do not round up partial final filesystem blocks or read) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (unallocated bytes as data. A magic match alone does not establish that the inode table and) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (root directory are valid. A host transfer unit may differ from the 512-byte on-disk unit:) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (canonical Common V2 bounded byte I/O performs the necessary read-modify-write on a larger) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 602 Td (logical host sector while exclusive ownership and durable flush remain mandatory.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 3) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (BFS uses little-endian numeric fields, fixed 512-byte filesystem blocks, a superblock at) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (byte zero, and a fixed array of 64-byte inode slots beginning at byte 512. The data region) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (follows the inode table; the root directory is an ordinary allocated contiguous extent with) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (inode number 2. Interpret all offsets relative to the partition. Validate the total) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (declared length against the host length; do not round up partial final filesystem blocks or) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (read unallocated bytes as data. A magic match alone does not establish that the inode table) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (and root directory are valid. A host transfer unit may differ from the 512-byte on-disk) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (unit: canonical Common V2 bounded byte I/O performs the necessary read-modify-write on a) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (larger logical host sector while exclusive ownership and durable flush remain mandatory.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 3 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (3. Superblock field inventory) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (The 512-byte superblock contains 32-bit magic 0x1BADFACE at 0, first data byte at 4,) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (inclusive final volume byte at 8, relocation source and destination indicators at 12 and 16,) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (backup relocation indicators at 20 and 24, six-byte filesystem name at 28 and six-byte) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (volume label at 34. Remaining bytes are reserved/padding in the original structure. Clean) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (relocation indicators are all-ones values in the native layout. Compute volume bytes as) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (final byte + 1 in wide arithmetic; inode slots as \(data_start-512\)/64; last inode number as) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (slots+1. The independent implementation permits a partial inode-table block and rounds the) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (data start up for block allocation; check exact profile before writing. Preserve reserved) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 602 Td (bytes on foreign media.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 4) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (The 512-byte superblock contains 32-bit magic 0x1BADFACE at 0, first data byte at 4,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (inclusive final volume byte at 8, relocation source and destination indicators at 12 and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (16, backup relocation indicators at 20 and 24, six-byte filesystem name at 28 and six-byte) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (volume label at 34. Remaining bytes are reserved/padding in the original structure. Clean) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (relocation indicators are all-ones values in the native layout. Compute volume bytes as) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (final byte + 1 in wide arithmetic; inode slots as \(data_start-512\)/64; last inode number as) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (slots+1. The independent implementation permits a partial inode-table block and rounds the) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (data start up for block allocation; check exact profile before writing. Preserve reserved) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (bytes on foreign media.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 4 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (4. Inode field inventory) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (A 64-byte inode: inode number \(16-bit\) at 0; unused 16-bit field at 2; start block \(32-bit\)) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (at 4; inclusive last allocated block at 8; inclusive last data byte relative to the volume) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (at 12; vnode type at 16; mode at 20; UID at 24; GID at 28; link count at 32; access,) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (modification and change timestamps at 36, 40 and 44; reserved words at 48..63. Nonzero inode) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (number must agree with its table slot. Root type is directory \(2\), regular files use type 1.) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (Slot zero values mark unused entries. The offset of inode i is 512+64*\(i-2\). A zero start) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (block identifies an empty file; the root cannot be empty.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 5) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (A 64-byte inode: inode number \(16-bit\) at 0; unused 16-bit field at 2; start block \(32-bit\)) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (at 4; inclusive last allocated block at 8; inclusive last data byte relative to the volume) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (at 12; vnode type at 16; mode at 20; UID at 24; GID at 28; link count at 32; access,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (modification and change timestamps at 36, 40 and 44; reserved words at 48..63. Nonzero) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (inode number must agree with its table slot. Root type is directory \(2\), regular files use) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (type 1. Slot zero values mark unused entries. The offset of inode i is 512+64*\(i-2\). A zero) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (start block identifies an empty file; the root cannot be empty.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 5 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (5. File length and exact address arithmetic) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (For a nonempty inode with start S, last block E and end byte L, allocated blocks are E-S+1,) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (and logical length is L+1-512*S. Require S and E inside the data region, E>=S, and L within) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (allocated range. A tightly allocated file has E=floor\(L/512\); a larger valid allocation is) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (preallocated space and must remain owned by that inode. Relocation preserves every allocated) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (block and its bytes, not merely visible data. File offset p maps to 512*S+p until EOF.) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (Example: S=80, E=82, L=42395 yields 1436 bytes in three blocks; bytes after EOF are not file) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (content. All arithmetic involving L+1 must use at least 64 bits because the end field can be) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (0xffffffff. Validate the entire inode and extent before reading even a single byte.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 6) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (For a nonempty inode with start S, last block E and end byte L, allocated blocks are E-S+1,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (and logical length is L+1-512*S. Require S and E inside the data region, E>=S, and L within) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (allocated range. A tightly allocated file has E=floor\(L/512\); a larger valid allocation is) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (preallocated space and must remain owned by that inode. Relocation preserves every) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (allocated block and its bytes, not merely visible data. File offset p maps to 512*S+p until) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (EOF. Example: S=80, E=82, L=42395 yields 1436 bytes in three blocks; bytes after EOF are) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (not file content. All arithmetic involving L+1 must use at least 64 bits because the end) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (field can be 0xffffffff. Validate the entire inode and extent before reading even a single) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (byte.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 6 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (6. Directory namespace and lookup) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (The flat root consists of 16-byte records: 16-bit inode number followed by a 14-byte name.) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (Thirty-two entries fit in a block. A zero inode field denotes an unused slot. The name may) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (fill its entire field without a terminating zero; use bounded native name comparison.) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (Validate each reference against the inode table, reject duplicate visible names and) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (incorrect root aliases, and verify the relationship between directory references and inode) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (link counts. Dot and dot-dot refer to root; subdirectories and arbitrary special-file types) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (are outside BFS's normal namespace. Do not treat names with embedded separators as nested) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (paths. The native implementation's formatter supplies root directory storage for a bounded) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 602 Td (number of slots.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 7) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (The flat root consists of 16-byte records: 16-bit inode number followed by a 14-byte name.) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (Thirty-two entries fit in a block. A zero inode field denotes an unused slot. The name may) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (fill its entire field without a terminating zero; use bounded native name comparison.) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (Validate each reference against the inode table, reject duplicate visible names and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (incorrect root aliases, and verify the relationship between directory references and inode) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (link counts. Dot and dot-dot refer to root; subdirectories and arbitrary special-file types) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (are outside BFS's normal namespace. Do not treat names with embedded separators as nested) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (paths. The native implementation's formatter supplies root directory storage for a bounded) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (number of slots.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 7 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (7. Allocation, free space and fragmentation) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (There is no independent original persistent free-block bitmap. Enumerate allocated inodes,) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (validate extents, reserve superblock/inode-table space, and mark each data run including) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (root. Sort by physical start, reject overlap, and derive gaps and total free blocks. An) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (allocation must find one sufficiently long unoccupied run. A file with contiguous logical) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (and physical blocks has one extent even if the volume contains many holes. Report file) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (extent count separately from free-space fragmentation. A useful volume metric includes) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (largest free run, number of free runs and total free blocks. A map must describe actual) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (ownership, not guessed fill based on file size alone.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 8) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (There is no independent original persistent free-block bitmap. Enumerate allocated inodes,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (validate extents, reserve superblock/inode-table space, and mark each data run including) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (root. Sort by physical start, reject overlap, and derive gaps and total free blocks. An) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (allocation must find one sufficiently long unoccupied run. A file with contiguous logical) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (and physical blocks has one extent even if the volume contains many holes. Report file) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (extent count separately from free-space fragmentation. A useful volume metric includes) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (largest free run, number of free runs and total free blocks. A map must describe actual) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (ownership, not guessed fill based on file size alone.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 8 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (8. Original mutation and relocation model) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (Creation needs an unused inode and an unused directory slot. A zero-length file need not own) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (blocks. Append can extend in place only if the succeeding blocks are free and representable.) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (Otherwise allocate a contiguous destination, copy the existing payload, append, and update) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (the inode's range and final byte; release the old range only after durable metadata) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (publication. Deletion retires directory references before reclaiming storage; link counts) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (and free-slot reuse must stay consistent. Historical relocation indicators are not a) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (general-purpose write-ahead journal. Do not assume the Infiltrator journal below is part of) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (SCO's original format or that original tools preserve it.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 9) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (Creation needs an unused inode and an unused directory slot. A zero-length file need not) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (own blocks. Append can extend in place only if the succeeding blocks are free and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (representable. Otherwise allocate a contiguous destination, copy the existing payload,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (append, and update the inode's range and final byte; release the old range only after) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (durable metadata publication. Deletion retires directory references before reclaiming) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (storage; link counts and free-slot reuse must stay consistent. Historical relocation) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (indicators are not a general-purpose write-ahead journal. No private journal is written.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 9 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (9. Infiltrator BFS: current source profile) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (The provider exposes Common V2 CORE probe, mount, unmount, stat, directory enumeration,) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (read, write, create, remove, rename and truncate; HANDLES file/directory open, create,) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (positional I/O, resize, sync and iteration; METADATA get/set and hard-link creation; VOLUME) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (query, label get/set, sync, resize, check, repair, trim and format; ALLOCATION map; DEFRAG) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (map, plan, execute, verify, recover and release-plan; and a format-profile descriptor.) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (Hosted and freestanding profiles are declared, multiple mounted volumes have independent) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (generation-bound state, and canonical handles prevent final unlink while a file remains) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (open. Original and provider-formatted BFS volumes are writable on an exclusive durable host.) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 602 Td (The provider preserves foreign superblock padding and uses the host's bounded byte-I/O) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 589 Td (helpers on logical sectors of 512 bytes or larger. Independent BOOT, physical-media, test) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 576 Td (and release qualification remain separate.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 10) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (The provider exposes Common V2 CORE probe, mount, unmount, stat, directory enumeration,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (read, write, create, remove, rename and truncate; HANDLES file/directory open, create,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (positional I/O, resize, sync and iteration; METADATA get/set and hard-link creation; VOLUME) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (query, label get/set, sync, resize, check, repair, trim and format; ALLOCATION map; DEFRAG) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (map, plan, execute, verify, recover and release-plan; a format-profile descriptor and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (optional Common V2 format-choice/options and native name operations. Hosted and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (freestanding profiles are declared, multiple mounted volumes have independent) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (generation-bound state, and canonical handles preserve unlinked files until the final) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (handle closes. A zero-link inode remains allocated and cannot be reused while a handle owns) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 591 Td (it. After reboot a validated zero-link orphan is reclaimed. Replacement rename removes the) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 578 Td (existing target then renames the source; open target handles retain their old inode.) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 565 Td (Original and provider-formatted BFS volumes are writable on an exclusive durable host. The) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (provider preserves foreign superblock padding and uses the host's bounded byte-I/O helpers) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (on logical sectors of 512 bytes or larger. Independent BOOT, physical-media, test and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 526 Td (release qualification remain separate.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 10 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (10. Infiltrator BFS: native formatter) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (The current formatter uses 512 inode slots, a 16-block root extent and one mandatory) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (additional data block. It reserves blocks 0 through 64 for metadata, then root blocks 65) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (through 80. Minimum volume size is 82*512 = 41984 bytes; recommended 2 MiB; maximum) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (4294967296 bytes \(4 GiB\). Label length is at most six bytes. It first invalidates the) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (superblock, initializes inode and root regions, flushes, then publishes valid geometry and) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (clean journal. The root contains dot and dot-dot. Unallocated payload need not be erased by) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (a filesystem format; secure erasure is a separate operation. The exact native profile should) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (be negotiated through Common V2 rather than hardcoded in a consumer.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 11) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (The default formatter uses 512 inode slots and a 16-block allocated root extent with) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (initially 32 visible bytes. It reserves blocks 0 through 64 for metadata, then root blocks) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (65 through 80. Default minimum volume size is 97*512 = 49664 bytes; recommended 2 MiB;) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (maximum 128 MiB \(documented UnixWare limit\). The optional canonical Common V2 format) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (request accepts an explicit inode count from 1 through 512, including a partial final) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (inode-table block. Compute the first data byte as 512 + 64*count and the first data block) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (as ceil\(first data byte/512\). At least 32 blocks must remain after the rounded metadata) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (prefix. The six-byte filesystem name at offset 28 and the independent six-byte volume label) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (at offset 34 are separately configurable at format and on a writable mount. Empty fields) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 591 Td (are permitted and short fields are zero padded. It first invalidates the superblock,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 578 Td (initializes inode and root regions, flushes, then publishes valid geometry and four clean) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 565 Td (native sanity words. The root contains dot and dot-dot. Unallocated payload need not be) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (erased by a filesystem format; secure erasure is a separate operation. The exact native) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (profile should be negotiated through Common V2 rather than hardcoded in a consumer.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 11 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
-0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (11. Infiltrator BFS: redo intent record) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (The provider redo payload is 224 bytes. Relative fields are: signature IFSBFS2 plus NUL at) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (0; data start block at 8; total blocks at 12; pending state at 16; inode number at 20;) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (directory slot at 24; old inode at 28 \(64 bytes\); new inode at 92 \(64\); old directory entry) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (at 156 \(16\); new entry at 172 \(16\); payload digest at 188 \(8\); operation kind at 196; old) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (and new eight-byte superblock values at 200 and 208; and record checksum at 220. Kind zero) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (is an inode/directory transaction, kind one changes the six-byte label, and kind two changes) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (volume geometry. All numeric fields are little-endian and replay validates geometry,) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (checksum and current old-or-new state. Provider-formatted media store the record at) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 602 Td (superblock offset 64. On clean foreign media the provider writes a temporary record to a) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 589 Td (proven-free data block and places only a recoverable locator in native relocation words;) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 576 Td (opaque reserved superblock padding is never overwritten. This is an Infiltrator recovery) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 563 Td (extension, not a normative UnixWare journal.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 12) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (11. Native metadata publication and recovery) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (The four standard sanity words are reserved for downward compaction only. All other changes) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (use synchronous native inode, directory and superblock writes. Data is flushed before) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (publishing its new inode. Increases in link counts precede new references; removed) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (references precede link-count decreases. A writable mount can reconcile exactly one excess) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (positive link count and any validated zero-link orphans only after checking all namespace) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (references and extent ownership. An open zero-link inode is preserved by the active mounted) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (session. A read-only mount never attempts repair. Arbitrary damage is rejected. No private) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (record is stored anywhere on disk. Original UnixWare fsck does not promise general) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (link-count reconciliation.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 12 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (12. Infiltrator BFS: durability and compaction) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (The implementation copies and flushes destination extents before committing the metadata) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (intent; a pending record is replayed only on a writable durable host after validation. Its) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (payload digest uses a 64-bit FNV-1a-style hash, not a cryptographic integrity guarantee. The) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (planner orders every nonempty native extent, including a displaced root directory, by) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (physical start; simulates exact ownership; preserves valid preallocation; and compacts) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (without breaking contiguity. Overlapping destinations require safe staging. Growth policy 10) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (leaves ceil\(blocks/10\) adjacent free blocks, verified after execution; this is free-space) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (layout, not file ownership or a persistent reservation promise. Execute rechecks source and) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 602 Td (destination, copies and reads back the complete allocation, flushes, commits the inode, and) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 589 Td (records movement. Verify checks final range, size, allocation and intended free reservation;) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 576 Td (independent payload comparisons remain part of later qualification.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 13) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (The planner orders extents and verifies their actual ownership. Downward compaction uses) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (the original sanity words and gap-sized transfer chunks so the last recorded source remains) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (readable after interruption; the final inode and clean words are published synchronously.) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (Upward relocation copies to free space and verifies bytes before publishing its inode.) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (Automatic compaction retries fragmented-space allocation and implements the original) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (large-delete/small-final-file heuristic. Growth policy 10 leaves adjacent free blocks, not) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (a private on-media reservation. Existing files may be overwritten in place if a spare copy) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (extent is unavailable; multi-sector in-place overwrite is not power-loss atomic. Original) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (replacement rename is ordered remove-then-rename, not a journalled atomic multi-record) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 591 Td (operation. With a host real-time clock, creation sets access/modification/change time,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 578 Td (reads and directory enumeration update access time, namespace changes update root) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 565 Td (modification/change time, and content writes update modification/change time. Relocation) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (preserves timestamps. Without a clock, existing timestamps are preserved; explicit metadata) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (setters still accept representable timestamps.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 13 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (13. Implementation and qualification boundary) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (Common V2 is the independent provider's sole public interface:) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (https://github.com/Infiltrator-Projects/Libraries/blob/main/docs/FILESYSTEM_COMMON_ABI_V2.md) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (. Negotiate operation masks and media profiles; distinguish unsupported, corrupt, I/O and) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (stale-handle results. Verify exclusive unmounted ownership, bounded host I/O and durable) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (flush before mutations. Consumers use the same engine, not format-specific parsers. Hosted) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (and freestanding binaries, relocation, Test Media, BOOT, kernel and packages require) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (separate exact-source evidence. The repository README and qualification records establish) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (current status.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 14) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (Common V2 is the independent provider's sole public interface:) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (https://github.com/Infiltrator-Projects/Libraries/blob/main/docs/FILESYSTEM_COMMON_ABI_V2.m) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (d) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (. Negotiate operation masks and media profiles; distinguish unsupported, corrupt, I/O and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (stale-handle results. Verify exclusive unmounted ownership, bounded host I/O and durable) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (flush before mutations. Consumers use the same engine, not format-specific parsers. Hosted) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (and freestanding binaries, relocation, Test Media, BOOT, kernel and packages require) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (separate exact-source evidence. The repository README and qualification records establish) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (current status.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 14 / 16) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
-BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (14. Interoperability and engineering acceptance) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 706 Td (Original source references: Linux BFS disk layout) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 693 Td (https://codebrowser.dev/linux/linux/include/uapi/linux/bfs_fs.h.html ; independent reader) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 680 Td (https://github.com/torvalds/linux/tree/v6.12/fs/bfs ; util-linux mkfs.bfs. Test) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 667 Td (independently created foreign images, empty and full-width names, final 32-bit byte) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 654 Td (boundary, partial inode table, overlapping files, invalid root aliases, orphaned inodes,) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 641 Td (dirty foreign relocation state, fragmented free space, growth with and without adjacent) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 628 Td (capacity, exhausted inode and directory slots, stale plans, cancellation and every redo) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 615 Td (interruption. Compare payload bytes and raw-image hashes, exercise the temporary external) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 602 Td (redo path, and prove that foreign reserved padding is unchanged. Project workflow builds) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 589 Td (portable and native provider and packages preview/Filesystem-BFS.pdf; exact release and boot) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 576 Td (qualification must be checked separately. Include relocation of the final allocated extent) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 563 Td (in those tests. The central historical BFS.so reader/overwrite source and Linux run) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 550 Td (39921073843 are provenance only, not independent provider qualification. Historical source: ) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 537 Td (https://github.com/Infiltrator-Projects/Filesystems/blob/101026021d9088d80b7f0f472d9061f0e2c) Tj ET
-0.08 0.14 0.20 rg BT /F3 9 Tf 43 524 Td (688a3/native/filesystems/bfs/module/bfs_module.c .) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Implementation complete - testing pending | 15) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (Original source references: Linux BFS disk layout) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (https://codebrowser.dev/linux/linux/include/uapi/linux/bfs_fs.h.html ; independent reader) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (https://github.com/torvalds/linux/tree/v6.12/fs/bfs ; util-linux mkfs.bfs. The) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (qualification workflow tests independent util-linux and provider-formatted images with the) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (independent Linux BFS driver in both directions; it compares exact file bytes after changes) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (on either implementation. The provider qualification covers 2,000 seeded operations,) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (512/4096-byte host sectors, multiple mounts, structural corruption, native sanity-word) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (states, observed write/flush interruption points, opaque foreign padding, automatic) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (compaction, full-volume overwrite, deferred unlink, timestamps, native filesystem names and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 591 Td (replacement rename, configurable inode geometry, inode and directory exhaustion and the) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 578 Td (full 128 MiB native capacity. Compare payload bytes and raw-image hashes and prove that) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 565 Td (foreign reserved padding is unchanged. Project workflow builds portable and native provider) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (and packages preview/Filesystem-BFS.pdf; exact release and boot qualification must be) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (checked separately.) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 513 Td (Include relocation of the final allocated extent in those tests. The central historical) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 500 Td (BFS.so reader/overwrite source and Linux run 39921073843 are provenance only, not) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 487 Td (independent provider qualification.) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 461 Td (Historical source:) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 448 Td (https://github.com/Infiltrator-Projects/Filesystems/blob/101026021d9088d80b7f0f472d9061f0e2) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 435 Td (c688a3/native/filesystems/bfs/module/bfs_module.c) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 422 Td (.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 15 / 16) Tj ET
+
+%%Page
+0.06 0.15 0.23 rg 0 768 595 74 re f
+1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
+1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
+0.08 0.14 0.20 rg BT /F2 15 Tf 43 736 Td (15. Qualification evidence and remaining limits) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 708 Td (The source revision 962a2452c885d1ab5ee1d4419ee52a6b29d1fdfe passed portable, aggressive) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 695 Td (native and address/undefined-behaviour sanitizer qualification, and bidirectional) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 682 Td (independent Linux BFS interoperability \(GitHub Actions run 46206385126\). The original) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 669 Td (proprietary UnixWare implementation has been examined as a behavioural reference, not) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (executed. Actual UnixWare round trips, physical power-cut/sector-tear endurance and) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (BOOT/UEFI execution are separate outstanding qualification environments. Clean on-disk) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (interoperability must not be confused with a guarantee that all interrupted multi-record) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (operations are recoverable by original fsck. This manual does not claim an unavailable) Tj ET
+0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (original-runtime result.) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 0.1.3 | Native BFS | 16 / 16) Tj ET

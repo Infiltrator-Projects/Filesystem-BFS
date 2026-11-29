@@ -1,6 +1,6 @@
 # Filesystem-BFS
 
-Native SCO/UnixWare Boot File System Common V2 provider (not BeFS). The current source declares hosted and freestanding profiles and implements native file, handle, metadata, volume, allocation, formatting and defragmentation operations. Only native BFS structures are written. Ordinary metadata uses synchronous ordered writes and original compaction uses the four native recovery words; no private journal or migration code exists. Foreign padding remains opaque. Every mutation requires an exclusive durable host. Exact-source test and release evidence remain separate from source claims.
+Native SCO/UnixWare Boot File System Common V2 provider (not BeFS). The current source declares hosted and freestanding profiles and implements native file, handle, metadata, volume, allocation, formatting and defragmentation operations. Only native BFS structures are written. Ordinary metadata uses synchronous ordered writes and original compaction uses the four native recovery words; no private journal or migration code exists. Foreign padding remains opaque. Every mutation requires an exclusive durable host. Version 0.1.3 implements configurable native inode geometry, independent filesystem names and labels, deferred unlink, replacement rename, original compaction recovery and complete native-capacity operation. Independent Linux read/write exchange is a required release gate; original UnixWare runtime qualification is separate.
 
 ## Documentation
 

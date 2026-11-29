@@ -14,6 +14,12 @@ jobs:
           submodules: recursive
       - name: Build and qualify exact portable provider
         run: |
+          cmp docs/BFS.pdf preview/Filesystem-BFS.pdf
+          command -v pdfinfo >/dev/null || (sudo apt-get update && sudo apt-get install -y poppler-utils)
+          pdfinfo docs/BFS.pdf
+          pdftotext docs/BFS.pdf /tmp/bfs-manual.txt
+          grep -q 'Version 0.1.3' /tmp/bfs-manual.txt
+          grep -q '128 MiB' /tmp/bfs-manual.txt
           make check
           truncate -s 2M build/foreign.img
           mkfs.bfs -N 64 build/foreign.img
@@ -67,4 +73,4 @@ jobs:
             exit 0
           fi
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "BFS v$version" --notes "Native Common V2 BFS, contiguous compaction, growth reservation and durable recovery." dist/*.deb "$run"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "BFS v$version" --notes "Native Common V2 BFS format compatibility, independent Linux read/write exchange, original compaction recovery, configurable formatting, deferred unlink and capacity qualification." dist/*.deb "$run"
