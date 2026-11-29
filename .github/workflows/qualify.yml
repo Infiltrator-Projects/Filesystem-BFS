@@ -25,6 +25,8 @@ jobs:
           truncate -s 2M build/foreign.img
           mkfs.bfs -N 64 build/foreign.img
           build/test_bfs ./build/BFS.so build/foreign.img
+      - name: Extended stress and concurrent qualification
+        run: make stress concurrent
       - name: Independent memory and undefined-behavior qualification
         run: make sanitize
       - name: Native CPU qualification
