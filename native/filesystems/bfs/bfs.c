@@ -55,11 +55,12 @@ typedef struct {
     uint8_t old_inode[I],new_inode[I],old_dir[D],new_dir[D];
     uint8_t old_super[8],new_super[8];
 } Intent;
-typedef struct { uint32_t ino,from,to,count; } Step;
-typedef struct { uint32_t ino,target,count,size,reserve; } Expected;
+/* One record is both a relocation instruction and its verification
+ * target. A file already in the required position has from == target. */
+typedef struct { uint32_t ino,from,target,count,size,reserve; } Relocation;
 typedef struct {
-    uint32_t steps,files,policy,executed;
-    Step step[2u*MAXINO];Expected expected[MAXINO];
+    uint32_t files,executed;
+    Relocation move[MAXINO];
 } Plan;
 typedef struct OpenState {
     uintptr_t token;
@@ -141,6 +142,12 @@ static int geometry(const IfsFsHostRuntimeV2 *h,uint8_t raw[B],Geometry *g)
 }
 static uint64_t inode_at(uint32_t ino)
 { return B+(uint64_t)(ino-ROOT)*I; }
+/* Address publication alone must never change native file timestamps. */
+static void extent_address(uint8_t raw[I],uint32_t start,uint32_t size,uint32_t count)
+{
+    put32(raw+4,start);put32(raw+8,size?start+count-1u:0u);
+    put32(raw+12,size?(uint32_t)((uint64_t)start*B+size-1u):NONE);
+}
 static int decode(const Geometry *g,uint32_t ino,const uint8_t raw[I],Node *n)
 {
     zero(n,sizeof *n);
@@ -417,8 +424,7 @@ static int native_shift(const IfsFsHostRuntimeV2 *h,const Geometry *g,
         if(!eq(buf,verify,bytes))return IFS_FS_CORRUPT;
         from+=count;to+=count;
     }
-    put32(inode+4,dest);put32(inode+8,last);
-    put32(inode+12,(uint32_t)((uint64_t)dest*B+n->size-1u));
+    extent_address(inode,dest,n->size,blocks(n));
     int rc=durable(h,inode_at(n->ino),inode,I);
     return rc==IFS_FS_OK?native_cursor(h,NONE,NONE):rc;
 }
@@ -601,27 +607,31 @@ static int probe_impl(const IfsFsHostRuntimeV2 *h,uint32_t *variant)
     if(rc==IFS_FS_OK)*variant=1u;
     return rc;
 }
+/* Both mount and explicit repair read, recover, then revalidate the same
+ * native geometry. Read-only mounts never attempt recovery writes. */
+static int clean_geometry(const IfsFsHostRuntimeV2 *h,Geometry *g,uint64_t *recovered)
+{
+    uint8_t raw[B];unsigned state;
+    int rc=geometry(h,raw,g);if(rc!=IFS_FS_OK)return rc;
+    rc=decode_state(raw,g,&state);if(rc!=IFS_FS_OK||!pending(state))return rc;
+    if(!writable(h))return IFS_FS_ACCESS;
+    rc=native_recover(h,g,raw);if(rc!=IFS_FS_OK)return rc;
+    ++*recovered;
+    rc=geometry(h,raw,g);if(rc!=IFS_FS_OK)return rc;
+    rc=decode_state(raw,g,&state);
+    return rc!=IFS_FS_OK?rc:pending(state)?IFS_FS_CORRUPT:IFS_FS_OK;
+}
 static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
 {
     if(!v || !o || o->structure_bytes<sizeof *o)return IFS_FS_INVALID;
     *v=NULL;
     if(mount_generation==UINTPTR_MAX)return IFS_FS_NO_SPACE;
-    uint8_t raw[B];Geometry g;unsigned state;
-    int rc=geometry(h,raw,&g);if(rc!=IFS_FS_OK)return rc;
-    rc=decode_state(raw,&g,&state);if(rc!=IFS_FS_OK)return rc;
-    s.recovered=0u;
-    if(pending(state)){
-        if(!writable(h))return IFS_FS_ACCESS;
-        rc=native_recover(h,&g,raw);if(rc!=IFS_FS_OK)return rc;
-        s.recovered=1u;
-        rc=geometry(h,raw,&g);if(rc!=IFS_FS_OK)return rc;
-        rc=decode_state(raw,&g,&state);if(rc!=IFS_FS_OK)return rc;
-        if(pending(state))return IFS_FS_CORRUPT;
-    }
+    Geometry g;s.recovered=0u;
+    int rc=clean_geometry(h,&g,&s.recovered);if(rc!=IFS_FS_OK)return rc;
     zero(&s.h,sizeof s.h);
     size_t bytes=h->structure_bytes<sizeof s.h?h->structure_bytes:sizeof s.h;
     copy(&s.h,h,bytes);s.h.structure_bytes=(uint32_t)bytes;
-    s.g=g;s.journal=state;
+    s.g=g;s.journal=STATE_CLEAN;
     rc=refresh_media(writable(h)?&s.recovered:NULL);
     if(rc!=IFS_FS_OK){zero(&s.h,sizeof s.h);return rc;}
     s.token=++mount_generation;info(o);*v=(void *)s.token;return IFS_FS_OK;
@@ -782,27 +792,26 @@ static int metadata_set_impl(void *v,const char *path,const IfsFsMetadataV2 *met
 }
 static void set_extent(uint8_t raw[I],uint32_t start,uint32_t size,uint32_t count)
 {
-    put32(raw+4,start);
-    put32(raw+8,size?start+count-1u:0u);
-    put32(raw+12,size?(uint32_t)((uint64_t)start*B+size-1u):NONE);
+    extent_address(raw,start,size,count);
     if(s.h.realtime_ns){uint32_t now=timestamp(&s.h);put32(raw+40,now);put32(raw+44,now);}
 }
 static void new_extent(uint8_t raw[I],uint32_t start,uint32_t size)
 { set_extent(raw,start,size,size?(size-1u)/B+1u:0u); }
-static int load_map(uint8_t **map)
+/* Read-only map views may borrow the exclusive mount's validated bitmap.
+ * The operation gate prevents concurrent change; release before committing.
+ * Nonexclusive readers still obtain a fresh, independently scanned map. */
+static void release_map(const uint8_t *map)
+{ if(map&&map!=s.allocation_cache)s.h.release(s.h.context,(void *)map); }
+static int load_map(const uint8_t **map)
 {
-    if(s.allocation_cache){
-        uint32_t bytes=s.g.total/8u+1u;
-        *map=s.h.allocate(s.h.context,bytes);if(!*map)return IFS_FS_NO_MEMORY;
-        copy(*map,s.allocation_cache,bytes);return IFS_FS_OK;
-    }
+    if(s.allocation_cache){*map=s.allocation_cache;return IFS_FS_OK;}
     Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
     if(!nodes)return IFS_FS_NO_MEMORY;
-    uint64_t free_count=0;
-    int rc=scan(&s.h,&s.g,nodes,map,&free_count);
+    uint64_t free_count=0;uint8_t *owned=NULL;
+    int rc=scan(&s.h,&s.g,nodes,&owned,&free_count);
     s.h.release(s.h.context,nodes);
-    if(rc==IFS_FS_OK&&free_count!=s.free_blocks){s.h.release(s.h.context,*map);*map=NULL;return IFS_FS_CORRUPT;}
-    return rc;
+    if(rc==IFS_FS_OK&&free_count!=s.free_blocks){release_map(owned);return IFS_FS_CORRUPT;}
+    *map=owned;return rc;
 }
 /* One disjoint transfer engine; callers choose logical or allocated length.
  * Native overlapping compaction retains its separate recovery protocol. */
@@ -842,12 +851,12 @@ static int directory_slot(Intent *entry)
     uint32_t size=root.size+D, capacity=blocks(&root), first=root.first;
     uint32_t required=(size-1u)/B+1u;
     if(required>capacity) {
-        uint8_t *map=NULL;
+        const uint8_t *map=NULL;
         rc=load_map(&map);
         if(rc!=IFS_FS_OK)return rc;
         if(!range_free(&s.g,map,root.last+1u,required-capacity))
             first=find_run(&s.g,map,s.g.data,required);
-        s.h.release(s.h.context,map);
+        release_map(map);
         if(!first)return IFS_FS_NO_SPACE;
         capacity=required;
     }
@@ -861,9 +870,7 @@ static int directory_slot(Intent *entry)
     rc=durable(&s.h,end+1u-D,entry->old_dir,D);
     if(rc!=IFS_FS_OK)return rc;
     copy(growth.new_inode,growth.old_inode,I);
-    put32(growth.new_inode+4,first);
-    put32(growth.new_inode+8,first+capacity-1u);
-    put32(growth.new_inode+12,(uint32_t)end);
+    extent_address(growth.new_inode,first,size,capacity);
     if(s.h.realtime_ns) {
         uint32_t now=timestamp(&s.h);
         put32(growth.new_inode+40,now);put32(growth.new_inode+44,now);
@@ -1019,7 +1026,7 @@ static int write_inode(void *v,uint32_t inode,uint64_t at,const void *p,
         if(f.type!=1u)return IFS_FS_INVALID;
         if(!n)return IFS_FS_OK;
         size=end>f.size?end:f.size;count=(size-1u)/B+1u;
-        uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
+        const uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
         uint32_t oldcount=blocks(&f);
         int extend=f.first&&(count<=oldcount||
             range_free(&s.g,map,f.first+oldcount,count-oldcount));
@@ -1028,7 +1035,7 @@ static int write_inode(void *v,uint32_t inode,uint64_t at,const void *p,
         /* A full or fragmented volume must still permit an overwrite
          * of existing native blocks, and adjacent native growth. */
         if(!target&&extend)target=f.first;
-        s.h.release(s.h.context,map);
+        release_map(map);
         if(target){allocated=target==f.first&&oldcount>count?oldcount:count;break;}
         if(s.free_blocks+(uint64_t)oldcount<count||attempt>=2u)return IFS_FS_NO_SPACE;
         if(!attempt){rc=compact_now(v);if(rc!=IFS_FS_OK)return rc;continue;}
@@ -1039,12 +1046,11 @@ static int write_inode(void *v,uint32_t inode,uint64_t at,const void *p,
         uint32_t scratch=s.g.total-(uint32_t)s.free_blocks;
         rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
         int tail_free=range_free(&s.g,map,scratch,oldcount);
-        s.h.release(s.h.context,map);if(!tail_free)return IFS_FS_NO_SPACE;
+        release_map(map);if(!tail_free)return IFS_FS_NO_SPACE;
         rc=copy_verified(&f,scratch,(uint64_t)oldcount*B);if(rc==IFS_FS_OK)rc=barrier(&s.h);
         if(rc!=IFS_FS_OK)return rc;
         j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
-        put32(j.new_inode+4,scratch);put32(j.new_inode+8,scratch+oldcount-1u);
-        put32(j.new_inode+12,(uint32_t)((uint64_t)scratch*B+f.size-1u));
+        extent_address(j.new_inode,scratch,f.size,oldcount);
         rc=commit(&j);if(rc!=IFS_FS_OK)return rc;
         rc=compact_now(v);if(rc!=IFS_FS_OK)return rc;
     }
@@ -1121,7 +1127,7 @@ static int allocation_impl(void *v,uint64_t first,IfsFsAllocationRangeV2 *out,
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     if(!out || !capacity || capacity>64u || first>s.h.volume_bytes)
         return IFS_FS_INVALID;
-    uint8_t *bitmap=NULL;rc=load_map(&bitmap);
+    const uint8_t *bitmap=NULL;rc=load_map(&bitmap);
     if(rc!=IFS_FS_OK)goto done;
     if(first==s.h.volume_bytes){rc=IFS_FS_END;goto done;}
     IfsFsAllocationRangeV2 page[64]={{0}};
@@ -1145,7 +1151,7 @@ static int allocation_impl(void *v,uint64_t first,IfsFsAllocationRangeV2 *out,
     }
     copy(out,page,count*sizeof *page);*written=count;rc=IFS_FS_OK;
 done:
-    if(bitmap)s.h.release(s.h.context,bitmap);
+    release_map(bitmap);
     return rc;
 }
 static int allocation(void *v,uint64_t first,IfsFsAllocationRangeV2 *out,
@@ -1172,7 +1178,7 @@ static int plan_impl(void *v,const char *path,uint32_t policy,void **out)
     Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
     Plan *p=s.h.allocate(s.h.context,sizeof *p);uint8_t *map=NULL;
     if(!nodes || !p){rc=IFS_FS_NO_MEMORY;goto done;}
-    zero(p,sizeof *p);p->policy=policy;
+    zero(p,sizeof *p);
     uint64_t free_count;
     rc=scan(&s.h,&s.g,nodes,&map,&free_count);if(rc!=IFS_FS_OK)goto done;
     uint32_t selected=0u;
@@ -1198,7 +1204,6 @@ static int plan_impl(void *v,const char *path,uint32_t policy,void **out)
         if(policy) {
             target=find_run(&s.g,map,cursor,count+reserve);
             if(!target){rc=IFS_FS_NO_SPACE;goto done;}
-            p->step[p->steps++]=(Step){n->ino,n->first,target,count};
             range_set(map,n->first,count,0);range_set(map,target,count+reserve,1);
             cursor=target+count+reserve;
         } else if(!selected) {
@@ -1209,19 +1214,18 @@ static int plan_impl(void *v,const char *path,uint32_t policy,void **out)
                  * only the part preceding the old extent must be free. */
                 range_set(map,n->first,count,0);
                 if(!range_free(&s.g,map,target,count)){rc=IFS_FS_CORRUPT;goto done;}
-                p->step[p->steps++]=(Step){n->ino,n->first,target,count};
                 range_set(map,target,count,1);
             }
             cursor=target+count;
         }
         /* A single ordinary file is intrinsically contiguous. Whole
          * volume ordinary policy is what eliminates inter-file gaps. */
-        p->expected[p->files++]=(Expected){n->ino,target,count,n->size,reserve};
+        p->move[p->files++]=(Relocation){n->ino,n->first,target,count,n->size,reserve};
     }
     s.plan=p;s.plan_token=++s.plan_generation;
     *out=(void *)s.plan_token;p=NULL;rc=IFS_FS_OK;
 done:
-    if(map)s.h.release(s.h.context,map);
+    if(map)release_map(map);
     if(nodes)s.h.release(s.h.context,nodes);
     if(p)s.h.release(s.h.context,p);
     return rc;
@@ -1234,31 +1238,38 @@ static int execute_impl(void *v,void *token,uint64_t *moved)
     *moved=0;
     int rc=mutate(v,1);if(rc!=IFS_FS_OK)return rc;
     Plan *p=getplan(v,token);if(!p || p->executed)return IFS_FS_INVALID;
-    for(uint32_t i=0;i<p->steps;++i) {
+    for(uint32_t i=0;i<p->files;++i) {
+        const Relocation *step=&p->move[i];
+        if(step->from==step->target)continue;
         if(cancelled(&s.h))return IFS_FS_BUSY;
-        const Step *step=&p->step[i];Node f;Intent j={0};j.slot=NONE;
+        Node f;Intent j={0};j.slot=NONE;
         rc=node_read(&s.h,&s.g,step->ino,&f,j.old_inode);
         if(rc!=IFS_FS_OK)return rc;
-        if(f.first!=step->from || blocks(&f)!=step->count)return IFS_FS_CORRUPT;
-        uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
-        if(step->to<step->from)range_set(map,f.first,step->count,0);
-        int free=range_free(&s.g,map,step->to,step->count);
-        s.h.release(s.h.context,map);
+        if(f.first!=step->from || blocks(&f)!=step->count || f.size!=step->size)return IFS_FS_CORRUPT;
+        const uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
+        /* For an overlapping downward move, only the source's own blocks
+         * may be occupied. Check without mutating the borrowed bitmap. */
+        uint32_t target=step->target,count=step->count;
+        int free=target>=s.g.data&&target<s.g.total&&count<=s.g.total-target;
+        for(uint32_t k=0;free&&k<count;k++){
+            uint32_t block=target+k;
+            if(bit(map,block)&&!(target<step->from&&block>=f.first&&block<=f.last))free=0;
+        }
+        release_map(map);
         if(!free)return IFS_FS_CORRUPT;
-        if(step->to<step->from) {
+        if(step->target<step->from) {
             s.journal=STATE_RECOVERY_REQUIRED;
-            rc=native_shift(&s.h,&s.g,&f,j.old_inode,step->from,step->to);
+            rc=native_shift(&s.h,&s.g,&f,j.old_inode,step->from,step->target);
             if(rc==IFS_FS_OK)rc=refresh();
             if(rc!=IFS_FS_OK)return rc;
             s.journal=STATE_CLEAN;*moved+=f.size;continue;
         }
-        rc=copy_verified(&f,step->to,(uint64_t)step->count*B);
+        rc=copy_verified(&f,step->target,(uint64_t)step->count*B);
         if(rc==IFS_FS_OK)rc=barrier(&s.h);
         if(rc!=IFS_FS_OK)return rc;
         j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
         /* Relocation changes physical addresses, not file timestamps. */
-        put32(j.new_inode+4,step->to);put32(j.new_inode+8,step->to+step->count-1u);
-        put32(j.new_inode+12,(uint32_t)((uint64_t)step->to*B+f.size-1u));
+        extent_address(j.new_inode,step->target,f.size,step->count);
         rc=commit(&j);if(rc!=IFS_FS_OK)return rc;
         *moved+=f.size;
     }
@@ -1268,9 +1279,9 @@ static int verify_impl(void *v,void *token)
 {
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     Plan *p=getplan(v,token);if(!p || !p->executed)return IFS_FS_INVALID;
-    uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
+    const uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
     for(uint32_t i=0;i<p->files;++i) {
-        const Expected *e=&p->expected[i];Node f;uint8_t raw[I];
+        const Relocation *e=&p->move[i];Node f;uint8_t raw[I];
         rc=node_read(&s.h,&s.g,e->ino,&f,raw);
         if(rc!=IFS_FS_OK)break;
         if(f.first!=e->target || f.size!=e->size || blocks(&f)!=e->count ||
@@ -1278,7 +1289,7 @@ static int verify_impl(void *v,void *token)
             rc=IFS_FS_CORRUPT;break;
         }
     }
-    s.h.release(s.h.context,map);return rc;
+    release_map(map);return rc;
 }
 static int recover_impl(void *v,uint32_t flags,uint64_t *repaired)
 {
@@ -1287,16 +1298,8 @@ static int recover_impl(void *v,uint32_t flags,uint64_t *repaired)
     if(!live(v) || flags)return IFS_FS_INVALID;
     if(!writable(&s.h))return IFS_FS_ACCESS;
     if(s.plan)return IFS_FS_BUSY;
-    uint8_t raw[B];Geometry g;unsigned state;
-    int rc=geometry(&s.h,raw,&g);if(rc!=IFS_FS_OK)return rc;
-    rc=decode_state(raw,&g,&state);if(rc!=IFS_FS_OK)return rc;
-    if(pending(state)){
-        rc=native_recover(&s.h,&g,raw);if(rc!=IFS_FS_OK)return rc;
-        ++s.recovered;
-        rc=geometry(&s.h,raw,&g);if(rc!=IFS_FS_OK)return rc;
-        rc=decode_state(raw,&g,&state);if(rc!=IFS_FS_OK)return rc;
-        if(pending(state))return IFS_FS_CORRUPT;
-    }
+    Geometry g;int rc=clean_geometry(&s.h,&g,&s.recovered);
+    if(rc!=IFS_FS_OK)return rc;
     s.g=g;rc=refresh_media(&s.recovered);if(rc!=IFS_FS_OK)return rc;
     rc=barrier(&s.h);if(rc!=IFS_FS_OK)return rc;
     s.journal=STATE_CLEAN;*repaired=s.recovered;s.recovered=0;return IFS_FS_OK;
@@ -1343,10 +1346,10 @@ static int resize_impl(void *v,uint64_t bytes,uint32_t flags)
     const uint32_t total=(uint32_t)(bytes/B);
     if(total==s.g.total)return IFS_FS_OK;
     if(total<s.g.total) {
-        uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
+        const uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
         for(uint32_t block=total;block<s.g.total;++block)
             if(bit(map,block)){rc=IFS_FS_NO_SPACE;break;}
-        s.h.release(s.h.context,map);
+        release_map(map);
         if(rc!=IFS_FS_OK)return rc;
     }
     Intent intent={.slot=NONE,.kind=2u};
@@ -1368,7 +1371,7 @@ static int check_impl(void *v,uint32_t flags,uint64_t *errors)
     rc=scan(&s.h,&s.g,nodes,&map,&free_count);
     if(rc==IFS_FS_OK&&(free_count!=s.free_blocks||
         (s.allocation_cache&&!eq(map,s.allocation_cache,s.g.total/8u+1u))))rc=IFS_FS_CORRUPT;
-    if(map)s.h.release(s.h.context,map);
+    if(map)release_map(map);
     s.h.release(s.h.context,nodes);
     if(rc==IFS_FS_CORRUPT){*errors=1u;return IFS_FS_OK;}
     return rc;
@@ -1379,11 +1382,11 @@ static int trim_impl(void *v,uint64_t offset,uint64_t length)
     if(!(s.h.capabilities&IFS_FS_HOST_DISCARD))return IFS_FS_UNSUPPORTED;
     if(!length || offset%B || length%B || offset<(uint64_t)s.g.data*B ||
        offset>=s.g.bytes || length>s.g.bytes-offset)return IFS_FS_INVALID;
-    uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
+    const uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
     uint32_t first=(uint32_t)(offset/B),count=(uint32_t)(length/B);
     for(uint32_t block=0;block<count;++block)
         if(bit(map,first+block)){rc=IFS_FS_ACCESS;break;}
-    s.h.release(s.h.context,map);
+    release_map(map);
     if(rc!=IFS_FS_OK)return rc;
     if(cancelled(&s.h))return IFS_FS_BUSY;
     if(s.h.discard(s.h.context,offset,length)!=0)return IFS_FS_IO_ERROR;
@@ -1413,11 +1416,9 @@ static int format_native(const IfsFsHostRuntimeV2 *h,uint32_t variant,
         if(cancelled(h))return IFS_FS_BUSY;
         zero(raw,B);
         if(i==1u) {
-            put16(raw,ROOT);put32(raw+4,data);
-            put32(raw+8,data+ROOT_BLOCKS-1u);
             /* SCO mkfs reserves the full directory extent but exposes
              * only dot and dot-dot as logical directory contents. */
-            put32(raw+12,data*B+2u*D-1u);
+            put16(raw,ROOT);extent_address(raw,data,2u*D,ROOT_BLOCKS);
             put32(raw+16,2u);put32(raw+20,0040755u);put32(raw+28,1u);put32(raw+32,2u);
             if(h->realtime_ns){uint32_t now=timestamp(h);
                 put32(raw+36,now);put32(raw+40,now);put32(raw+44,now);}
