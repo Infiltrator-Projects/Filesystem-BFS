@@ -1273,6 +1273,12 @@ static int query_impl(void *v,IfsFsVolumeInfoV2 *o)
     if(!o || o->structure_bytes<sizeof *o)return IFS_FS_INVALID;
     info(o);return IFS_FS_OK;
 }
+static int inode_counts_impl(void *v,uint64_t *total,uint64_t *available)
+{
+    if(!total||!available)return IFS_FS_INVALID;
+    *total=*available=0;int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
+    *total=s.g.maxino-ROOT+1u;*available=s.free_inodes;return IFS_FS_OK;
+}
 static int label_impl(void *v,char *label,uint32_t cap,uint32_t *n)
 {
     if(!n)return IFS_FS_INVALID;
@@ -1514,6 +1520,19 @@ static int pwrite_impl(void *v,void *token,uint64_t offset,const void *source,
     if(rc==IFS_FS_OK)*written_bytes=length;
     return rc;
 }
+/* The wrapper holds the same gate from EOF lookup through publication;
+ * two successful appends cannot choose the same initial offset. */
+static int append_impl(void *v,void *token,const void *p,uint32_t n,uint64_t *offset,uint32_t *written)
+{
+    if(!offset||!written)return IFS_FS_INVALID;
+    *offset=0;*written=0;int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
+    OpenState *state=find_open(token,0);if(!state||!(state->flags&IFS_FS_OPEN_WRITE))return IFS_FS_ACCESS;
+    Node file;uint8_t raw[I];rc=node_read(&s.h,&s.g,state->inode,&file,raw);
+    if(rc!=IFS_FS_OK)return rc;
+    rc=write_inode(v,file.ino,file.size,p,n,0);
+    if(rc==IFS_FS_OK){*offset=file.size;*written=n;}
+    return rc;
+}
 static int handle_resize_impl(void *v,void *token,uint64_t length)
 {
     OpenState *state=find_open(token,0);
@@ -1604,6 +1623,7 @@ WRAP_VOLUME(metadata_set,(void *v,const char *p,const IfsFsMetadataV2 *m),metada
 WRAP_VOLUME(rename_file,(void *v,const char *a,const char *b),rename_impl(v,a,b))
 WRAP_VOLUME(truncate_file,(void *v,const char *p,uint64_t n),truncate_impl(v,p,n))
 WRAP_VOLUME(query,(void *v,IfsFsVolumeInfoV2 *o),query_impl(v,o))
+WRAP_VOLUME(inode_counts,(void *v,uint64_t *t,uint64_t *a),inode_counts_impl(v,t,a))
 WRAP_VOLUME(label,(void *v,char *p,uint32_t cap,uint32_t *n),label_impl(v,p,cap,n))
 WRAP_VOLUME(set_label,(void *v,const char *p),set_label_impl(v,p))
 WRAP_VOLUME(get_name,(void *v,char *p,uint32_t cap,uint32_t *n),name_get_impl(v,p,cap,n))
@@ -1624,6 +1644,7 @@ WRAP_VOLUME(pread_file,(void *v,void *p,uint64_t o,void *d,uint32_t c,uint32_t *
             pread_impl(v,p,o,d,c,n))
 WRAP_VOLUME(pwrite_file,(void *v,void *p,uint64_t o,const void *d,uint32_t n,uint32_t *w),
             pwrite_impl(v,p,o,d,n,w))
+WRAP_VOLUME(append_file,(void *v,void *p,const void *d,uint32_t n,uint64_t *o,uint32_t *w),append_impl(v,p,d,n,o,w))
 WRAP_VOLUME(resize_file,(void *v,void *p,uint64_t n),handle_resize_impl(v,p,n))
 WRAP_VOLUME(sync_file,(void *v,void *p,uint32_t f),handle_sync_impl(v,p,f))
 WRAP_VOLUME(open_directory,(void *v,const char *p,void **o),open_dir_impl(v,p,o))
@@ -1651,25 +1672,27 @@ static const IfsFsMetadataOpsV2 metadata={
     .get=metadata_get,.set=metadata_set,
     .hardlink=hardlink
 };
-static const IfsFsHandlesV2 handles={
-    .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsHandlesV2),IFS_FS_GROUP_HANDLES,0,
+static const IfsFsHandleAppendOpsV2 handles={.handles={
+    .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsHandleAppendOpsV2),IFS_FS_GROUP_HANDLES,0,
         IFS_FS_HANDLE_ALL},
     .open=open_file,.close=close_file,.pread=pread_file,.pwrite=pwrite_file,
     .resize=resize_file,.sync=sync_file,.open_dir=open_directory,
-    .next_dir=next_directory,.close_dir=close_directory
+    .next_dir=next_directory,.close_dir=close_directory},
+    .append_abi=IFS_FS_GROUP_ABI_V2,.append=append_file
 };
 static const IfsFsCoreOpsV2 core={
     .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsCoreOpsV2),IFS_FS_GROUP_CORE,0,IFS_FS_CORE_ALL},
     .probe=probe,.mount=mount,.unmount=unmount,.stat=stat,.directory_entry=list,
     .read=read,.write=write,.create=create,.remove=remove_file,.rename=rename_file,.truncate=truncate_file};
-static const IfsFsVolumeNameOpsV2 volume={
-    .identity={.media={.volume={.header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsVolumeNameOpsV2),IFS_FS_GROUP_VOLUME,0,
+static const IfsFsVolumeInodeOpsV2 volume={.names={
+    .identity={.media={.volume={.header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsVolumeInodeOpsV2),IFS_FS_GROUP_VOLUME,0,
         IFS_FS_VOLUME_QUERY|IFS_FS_VOLUME_LABEL_GET|IFS_FS_VOLUME_LABEL_SET|
         IFS_FS_VOLUME_SYNC|IFS_FS_VOLUME_RESIZE|IFS_FS_VOLUME_CHECK|
         IFS_FS_VOLUME_REPAIR|IFS_FS_VOLUME_TRIM|IFS_FS_VOLUME_FORMAT},
     .query=query,.label=label,.set_label=set_label,.sync=sync_volume,
     .resize=resize_volume,.check=check,.repair=recover,.trim=trim_volume,.format=format}}},
-    .name_abi=IFS_FS_GROUP_ABI_V2,.get_name=get_name,.set_name=set_name};
+    .name_abi=IFS_FS_GROUP_ABI_V2,.get_name=get_name,.set_name=set_name},
+    .inode_abi=IFS_FS_GROUP_ABI_V2,.inode_counts=inode_counts};
 static const IfsFsAllocationOpsV2 allocation_ops={
     .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsAllocationOpsV2),IFS_FS_GROUP_ALLOCATION,0,IFS_FS_ALLOCATION_MAP},
     .map=allocation};
@@ -1711,10 +1734,10 @@ static const IfsFsFormatOptionsOpsV2 format_profile_ops={
 static const IfsFsGroupHeaderV2 *group(uint32_t id,uint32_t min,uint32_t max)
 {
     if(min>IFS_FS_GROUP_ABI_V2 || max<IFS_FS_GROUP_ABI_V2)return NULL;
-    if(id==IFS_FS_GROUP_HANDLES)return &handles.header;
+    if(id==IFS_FS_GROUP_HANDLES)return &handles.handles.header;
     if(id==IFS_FS_GROUP_CORE)return &core.header;
     if(id==IFS_FS_GROUP_METADATA)return &metadata.header;
-    if(id==IFS_FS_GROUP_VOLUME)return &volume.identity.media.volume.header;
+    if(id==IFS_FS_GROUP_VOLUME)return &volume.names.identity.media.volume.header;
     if(id==IFS_FS_GROUP_DEFRAG)return &defrag.header;
     if(id==IFS_FS_GROUP_ALLOCATION)return &allocation_ops.header;
     if(id==IFS_FS_GROUP_FORMAT_PROFILE)return &format_profile_ops.choices.base.header;

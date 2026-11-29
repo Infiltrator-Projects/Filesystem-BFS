@@ -33,6 +33,8 @@ static const IfsFsDefragOpsV2 *defrag;
 static const IfsFsFormatProfileOpsV2 *profiles;
 static const IfsFsFormatOptionsOpsV2 *options;
 static const IfsFsVolumeNameOpsV2 *names;
+static const IfsFsVolumeInodeOpsV2 *inodes;
+static const IfsFsHandleAppendOpsV2 *append_ops;
 static uint32_t u32(const unsigned char *p)
 { return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24; }
 static uint32_t u16(const unsigned char *p){return p[0]|(uint32_t)p[1]<<8;}
@@ -666,6 +668,28 @@ static void cached_accounting(void)
     puts("PASS: 100 allocation queries without media reads; independent integrity scan detects corruption");
 }
 
+
+static void inode_and_append(void)
+{
+    Disk *d=&disks[0];fresh(d,B,"APPEND");IfsFsHostRuntimeV2 h=host(d);void *v=mount(&h);
+    uint64_t total=0,available=0;
+    assert(inodes->inode_counts(v,&total,&available)==0&&total==40&&available==39);
+    assert(core->create(v,"/A",1)==0);
+    assert(inodes->inode_counts(v,&total,&available)==0&&available==38);
+    void *a=NULL,*b=NULL;assert(handles->open(v,"/A",IFS_FS_OPEN_WRITE,&a)==0);
+    assert(handles->open(v,"/A",IFS_FS_OPEN_WRITE,&b)==0);
+    uint64_t off=0;uint32_t n=0;char got[6];
+    assert(append_ops->append(v,a,"ONE",3,&off,&n)==0&&off==0&&n==3);
+    assert(append_ops->append(v,b,"TWO",3,&off,&n)==0&&off==3&&n==3);
+    assert(core->read(v,"/A",0,got,sizeof got)==0&&!memcmp(got,"ONETWO",6));
+    assert(core->remove(v,"/A")==0);
+    assert(inodes->inode_counts(v,&total,&available)==0&&available==38);
+    assert(handles->close(v,a)==0&&handles->close(v,b)==0);
+    assert(inodes->inode_counts(v,&total,&available)==0&&available==39);
+    oracle(d,v);assert(core->unmount(v)==0);
+    puts("PASS: native inode counts, serialized append and deferred-reclamation accounting");
+}
+
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IONBF,0);assert(argc==2||(argc>=5&&!strcmp(argv[2],"--image")));void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
@@ -681,10 +705,11 @@ int main(int argc,char **argv)
     defrag=(const void*)api->query_group(IFS_FS_GROUP_DEFRAG,2,2);
     profiles=(const void*)api->query_group(IFS_FS_GROUP_FORMAT_PROFILE,2,2);
     options=ifs_fs_format_options_v2(api);names=ifs_fs_volume_name_v2(api);
+    inodes=ifs_fs_volume_inodes_v2(api);append_ops=ifs_fs_handle_append_v2(api);assert(inodes&&append_ops);
     assert(core&&vol&&handles&&meta&&allocation&&defrag&&profiles&&options&&names);
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
     if(argc!=2){image_exchange(argc,argv);assert(dlclose(lib)==0);return 0;}
     puts("PASS: canonical V2 ABI discovery");
-    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();native_names_and_replace();growth_intelligence();cached_accounting();
+    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();native_names_and_replace();growth_intelligence();cached_accounting();inode_and_append();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
 }
