@@ -30,13 +30,11 @@ enum { B=512, I=64, D=16, ROOT=2, MAXINO=513, MAXNAME=14,
 #define NONE UINT32_MAX
 /* UnixWare documents 128 MiB as the supported boot filesystem limit. */
 #define NATIVE_MAX_BYTES (UINT64_C(128)*1024u*1024u)
-enum { STATE_CLEAN, STATE_MUTATION_PENDING, STATE_NATIVE_PENDING };
+enum { STATE_CLEAN, STATE_RECOVERY_REQUIRED };
 static int pending(unsigned state){return state!=STATE_CLEAN;}
 
-static void copy(void *d,const void *s,size_t n)
-{ uint8_t *a=d;const uint8_t *b=s;while(n--)*a++=*b++; }
-static void zero(void *d,size_t n)
-{ uint8_t *p=d;while(n--)*p++=0; }
+#define copy(d,s,n) ((void)memcpy((d),(s),(n)))
+#define zero(d,n) ((void)memset((d),0,(n)))
 static int eq(const void *a,const void *b,size_t n)
 { const uint8_t *x=a,*y=b;while(n--)if(*x++!=*y++)return 0;return 1; }
 static uint16_t get16(const uint8_t *p)
@@ -102,6 +100,12 @@ static OpenState *find_open(void *token,uint32_t directory)
     for(OpenState *state=s.open;state;state=state->next)
         if(state->token==(uintptr_t)token && state->directory==directory)return state;
     return NULL;
+}
+/* Native timestamps use unsigned 32-bit seconds. */
+static uint32_t timestamp(const IfsFsHostRuntimeV2 *h)
+{
+    uint64_t t=h->realtime_ns?h->realtime_ns(h->context)/UINT64_C(1000000000):0u;
+    return t>UINT32_MAX?UINT32_MAX:(uint32_t)t;
 }
 static int cancelled(const IfsFsHostRuntimeV2 *h)
 { return h->cancelled && h->cancelled(h->context); }
@@ -326,14 +330,31 @@ done:
 static int scan(const IfsFsHostRuntimeV2 *h,const Geometry *g,Node *nodes,
                 uint8_t **map_out,uint64_t *free_out)
 { return scan_media(h,g,nodes,map_out,free_out,NULL); }
+/* Stack-local directory cursor. A traversal reads each block at most once;
+ * nothing remains cached across namespace changes. */
+typedef struct { uint32_t block;uint8_t bytes[B]; } DirCursor;
+static int dir_read(const IfsFsHostRuntimeV2 *h,const Node *root,DirCursor *cursor,uint32_t index,uint8_t out[D])
+{
+    uint32_t byte=index*D,block=byte/B;
+    if(byte>=root->size)return IFS_FS_END;
+    if(cursor->block!=block){
+        uint32_t length=root->size-block*B;
+        if(length>B)length=B;
+        int rc=rd(h,dir_at(root,block*(B/D)),cursor->bytes,length);
+        if(rc!=IFS_FS_OK)return rc;
+        cursor->block=block;
+    }
+    copy(out,cursor->bytes+byte%B,D);return IFS_FS_OK;
+}
 static int lookup(const IfsFsHostRuntimeV2 *h,const Geometry *g,const Node *root,
                   const char *path,Node *node,uint32_t *slot,uint8_t raw[I])
 {
     if(root_path(path)){if(slot)*slot=NONE;return node_read(h,g,ROOT,node,raw);}
     const uint8_t *name;uint32_t n;
     int rc=path_name(path,&name,&n);if(rc!=IFS_FS_OK)return rc;
+    DirCursor cursor={.block=NONE};
     for(uint32_t j=0;j<root->size/D;++j) {
-        uint8_t e[D];rc=rd(h,dir_at(root,j),e,D);if(rc!=IFS_FS_OK)return rc;
+        uint8_t e[D];rc=dir_read(h,root,&cursor,j,e);if(rc!=IFS_FS_OK)return rc;
         if(get16(e) && namelen(e+2,MAXNAME)==n && eq(e+2,name,n)) {
             if(slot)*slot=j;
             return node_read(h,g,get16(e),node,raw);
@@ -349,7 +370,7 @@ static int decode_state(const uint8_t raw[B],const Geometry *g,unsigned *state)
     if(from==NONE&&to==NONE&&bf==NONE&&bt==NONE){*state=STATE_CLEAN;return IFS_FS_OK;}
     if(bf>=g->total||bt<g->data||bt>=bf||
        (from!=NONE&&from!=bf)||(to!=NONE&&to!=bt))return IFS_FS_CORRUPT;
-    *state=STATE_NATIVE_PENDING;return IFS_FS_OK;
+    *state=STATE_RECOVERY_REQUIRED;return IFS_FS_OK;
 }
 
 /* Native sanity words describe a downward move. Each transfer is no larger
@@ -491,8 +512,7 @@ static int publish_intent(const IfsFsHostRuntimeV2 *h,const Geometry *g,const In
     }
     if(j->slot!=NONE&&h->realtime_ns){
         rc=rd(h,inode_at(ROOT),raw,I);if(rc!=IFS_FS_OK)return rc;
-        uint64_t sec=h->realtime_ns(h->context)/UINT64_C(1000000000);
-        uint32_t now=sec>UINT32_MAX?UINT32_MAX:(uint32_t)sec;
+        uint32_t now=timestamp(h);
         if(get32(raw+36)!=now||get32(raw+40)!=now||get32(raw+44)!=now){
             put32(raw+36,now);put32(raw+40,now);put32(raw+44,now);
             return durable(h,inode_at(ROOT),raw,I);
@@ -562,7 +582,7 @@ static int account_intent(const Intent *j)
 }
 static int commit(Intent *j)
 {
-    s.journal=STATE_MUTATION_PENDING;
+    s.journal=STATE_RECOVERY_REQUIRED;
     int rc=publish_intent(&s.h,&s.g,j);
     if(rc==IFS_FS_OK&&j->kind==2u){
         uint8_t raw[B];Geometry actual;
@@ -650,31 +670,36 @@ static int touch_root_access(void)
     uint8_t raw[I];int rc=rd(&s.h,inode_at(ROOT),raw,I);
     return rc==IFS_FS_OK?touch_access(ROOT,raw):rc;
 }
+/* Indexed and handle enumeration share a native directory traversal. */
+static int directory_next(uint32_t *position,uint32_t skip,IfsFsEntryV2 *out)
+{
+    DirCursor cursor={.block=NONE};
+    while(*position<s.root.size/D){
+        uint8_t e[D],raw[I];int rc=dir_read(&s.h,&s.root,&cursor,(*position)++,e);
+        if(rc!=IFS_FS_OK)return rc;
+        uint32_t ino=get16(e);
+        if(!ino||ino==ROOT)continue;
+        if(skip){--skip;continue;}
+        Node n;rc=node_read(&s.h,&s.g,ino,&n,raw);
+        if(rc==IFS_FS_OK)rc=entry(&n,e+2,namelen(e+2,MAXNAME),out);
+        return rc==IFS_FS_OK?touch_root_access():rc;
+    }
+    int rc=touch_root_access();return rc==IFS_FS_OK?IFS_FS_END:rc;
+}
 static int list_impl(void *v,const char *path,uint32_t nth,IfsFsEntryV2 *o)
 {
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     if(!root_path(path))return IFS_FS_INVALID;
-    for(uint32_t j=0;j<s.root.size/D;++j) {
-        uint8_t e[D],raw[I];rc=rd(&s.h,dir_at(&s.root,j),e,D);
-        if(rc!=IFS_FS_OK)return rc;
-        uint32_t ino=get16(e);
-        if(!ino || ino==ROOT)continue;
-        if(nth--)continue;
-        Node n;rc=node_read(&s.h,&s.g,ino,&n,raw);
-        if(rc==IFS_FS_OK)rc=entry(&n,e+2,namelen(e+2,MAXNAME),o);
-        return rc==IFS_FS_OK?touch_root_access():rc;
-    }
-    rc=touch_root_access();return rc==IFS_FS_OK?IFS_FS_END:rc;
+    uint32_t position=0;return directory_next(&position,nth,o);
 }
 /* Access time is a native inode field. A read-only or clockless host
  * must not fabricate it or mutate the medium. */
 static int touch_access(uint32_t ino,uint8_t raw[I])
 {
     if(!writable(&s.h)||!s.h.realtime_ns||s.plan)return IFS_FS_OK;
-    uint64_t sec=s.h.realtime_ns(s.h.context)/UINT64_C(1000000000);
-    uint32_t now=sec>UINT32_MAX?UINT32_MAX:(uint32_t)sec;
+    uint32_t now=timestamp(&s.h);
     if(get32(raw+36)==now)return IFS_FS_OK;
-    put32(raw+36,now);s.journal=STATE_MUTATION_PENDING;
+    put32(raw+36,now);s.journal=STATE_RECOVERY_REQUIRED;
     int rc=durable(&s.h,inode_at(ino),raw,I);
     if(rc==IFS_FS_OK)s.journal=STATE_CLEAN;
     return rc;
@@ -688,11 +713,6 @@ static int read_impl(void *v,const char *path,uint64_t at,void *p,uint32_t n)
     if(!n)return IFS_FS_OK;
     rc=rd(&s.h,(uint64_t)f.first*B+at,p,n);
     return rc==IFS_FS_OK?touch_access(f.ino,raw):rc;
-}
-static uint32_t timestamp(void)
-{
-    uint64_t t=s.h.realtime_ns?s.h.realtime_ns(s.h.context)/UINT64_C(1000000000):0u;
-    return t>UINT32_MAX?UINT32_MAX:(uint32_t)t;
 }
 static int metadata_seconds(int64_t nanoseconds,uint32_t *seconds)
 {
@@ -749,7 +769,7 @@ static int metadata_set_impl(void *v,const char *path,const IfsFsMetadataV2 *met
         uint32_t value;rc=metadata_seconds(metadata->changed_ns,&value);
         if(rc!=IFS_FS_OK)return rc;
         put32(intent.new_inode+44,value);
-    } else if(s.h.realtime_ns)put32(intent.new_inode+44,timestamp());
+    } else if(s.h.realtime_ns)put32(intent.new_inode+44,timestamp(&s.h));
     if(metadata->mask&IFS_FS_METADATA_MODE) {
         uint32_t kind=metadata->mode&0170000u;
         if(kind!=(node.type==2u?0040000u:0100000u))return IFS_FS_INVALID;
@@ -765,7 +785,7 @@ static void set_extent(uint8_t raw[I],uint32_t start,uint32_t size,uint32_t coun
     put32(raw+4,start);
     put32(raw+8,size?start+count-1u:0u);
     put32(raw+12,size?(uint32_t)((uint64_t)start*B+size-1u):NONE);
-    if(s.h.realtime_ns){uint32_t now=timestamp();put32(raw+40,now);put32(raw+44,now);}
+    if(s.h.realtime_ns){uint32_t now=timestamp(&s.h);put32(raw+40,now);put32(raw+44,now);}
 }
 static void new_extent(uint8_t raw[I],uint32_t start,uint32_t size)
 { set_extent(raw,start,size,size?(size-1u)/B+1u:0u); }
@@ -784,28 +804,12 @@ static int load_map(uint8_t **map)
     if(rc==IFS_FS_OK&&free_count!=s.free_blocks){s.h.release(s.h.context,*map);*map=NULL;return IFS_FS_CORRUPT;}
     return rc;
 }
-static int copy_payload(const Node *f,uint32_t target)
+/* One disjoint transfer engine; callers choose logical or allocated length.
+ * Native overlapping compaction retains its separate recovery protocol. */
+static int copy_verified(const Node *f,uint32_t target,uint64_t bytes)
 {
-    uint8_t data[4096],verify[4096];uint64_t at=0;
-    while(at<f->size) {
-        if(cancelled(&s.h))return IFS_FS_BUSY;
-        uint32_t take=f->size-at<sizeof data?(uint32_t)(f->size-at):sizeof data;
-        int rc=rd(&s.h,(uint64_t)f->first*B+at,data,take);
-        if(rc==IFS_FS_OK)rc=wr(&s.h,(uint64_t)target*B+at,data,take);
-        if(rc==IFS_FS_OK)rc=rd(&s.h,(uint64_t)target*B+at,verify,take);
-        if(rc!=IFS_FS_OK)return rc;
-        if(!eq(data,verify,take))return IFS_FS_CORRUPT;
-        at+=take;
-    }
-    return IFS_FS_OK;
-}
-/* Relocation preserves every natively allocated block, including a valid
- * preallocated tail beyond end-of-file. That tail is not visible file data,
- * but silently discarding its allocation would change foreign BFS media. */
-static int copy_extent(const Node *f,uint32_t target,uint32_t count)
-{
-    uint8_t data[4096],verify[4096];uint64_t at=0,bytes=(uint64_t)count*B;
-    while(at<bytes) {
+    uint8_t data[4096],verify[4096];
+    for(uint64_t at=0;at<bytes;) {
         if(cancelled(&s.h))return IFS_FS_BUSY;
         uint32_t take=bytes-at<sizeof data?(uint32_t)(bytes-at):sizeof data;
         int rc=rd(&s.h,(uint64_t)f->first*B+at,data,take);
@@ -823,10 +827,10 @@ static int copy_extent(const Node *f,uint32_t target,uint32_t count)
  * If the root must move, its complete contents are staged on a disjoint run. */
 static int directory_slot(Intent *entry)
 {
-    uint32_t visible=s.root.size/D;
+    uint32_t visible=s.root.size/D;DirCursor cursor={.block=NONE};
     for(uint32_t i=0;i<visible;++i) {
         if(cancelled(&s.h))return IFS_FS_BUSY;
-        int rc=rd(&s.h,dir_at(&s.root,i),entry->old_dir,D);
+        int rc=dir_read(&s.h,&s.root,&cursor,i,entry->old_dir);
         if(rc!=IFS_FS_OK)return rc;
         if(!get16(entry->old_dir)){entry->slot=i;return IFS_FS_OK;}
     }
@@ -848,7 +852,7 @@ static int directory_slot(Intent *entry)
         capacity=required;
     }
     if(first!=root.first) {
-        rc=copy_payload(&root,first);
+        rc=copy_verified(&root,first,root.size);
         if(rc!=IFS_FS_OK)return rc;
     }
     uint64_t end=(uint64_t)first*B+size-1u;
@@ -861,7 +865,7 @@ static int directory_slot(Intent *entry)
     put32(growth.new_inode+8,first+capacity-1u);
     put32(growth.new_inode+12,(uint32_t)end);
     if(s.h.realtime_ns) {
-        uint32_t now=timestamp();
+        uint32_t now=timestamp(&s.h);
         put32(growth.new_inode+40,now);put32(growth.new_inode+44,now);
     }
     rc=commit(&growth);
@@ -893,7 +897,7 @@ static int hardlink_impl(void *v,const char *existing,const char *new_path)
     rc=directory_slot(&j);if(rc!=IFS_FS_OK)return rc;
     j.inode=source.ino;copy(j.new_inode,j.old_inode,I);
     put32(j.new_inode+32,source.links+1);
-    if(s.h.realtime_ns)put32(j.new_inode+44,timestamp());
+    if(s.h.realtime_ns)put32(j.new_inode+44,timestamp(&s.h));
     return commit_name(&j,name,len);
 }
 static int create_impl(void *v,const char *path,uint32_t type)
@@ -916,7 +920,7 @@ static int create_impl(void *v,const char *path,uint32_t type)
     put16(j.new_inode,j.inode);put32(j.new_inode+16,1u);
     put32(j.new_inode+20,0100644u);put32(j.new_inode+32,1u);
     new_extent(j.new_inode,0,0);
-    if(s.h.realtime_ns)put32(j.new_inode+36,timestamp());
+    if(s.h.realtime_ns)put32(j.new_inode+36,timestamp(&s.h));
     return commit_name(&j,name,len);
 }
 /* The allocator uses the same native compaction engine as DEFRAG.
@@ -958,7 +962,7 @@ static int remove_impl(void *v,const char *path)
     rc=rd(&s.h,dir_at(&s.root,j.slot),j.old_dir,D);if(rc!=IFS_FS_OK)return rc;
     if(f.links>1u||deferred){
         copy(j.new_inode,j.old_inode,I);put32(j.new_inode+32,f.links-1u);
-        if(s.h.realtime_ns)put32(j.new_inode+44,timestamp());
+        if(s.h.realtime_ns)put32(j.new_inode+44,timestamp(&s.h));
     }
     rc=commit(&j);if(rc!=IFS_FS_OK)return rc;
     /* Original SCO heuristic: reclaim a large gap followed only by a
@@ -984,7 +988,7 @@ static int rename_impl(void *v,const char *oldpath,const char *newpath)
         if(rc!=IFS_FS_OK)return rc;
     }else if(rc!=IFS_FS_NOT_FOUND)return rc;
     j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
-    if(s.h.realtime_ns)put32(j.new_inode+44,timestamp());
+    if(s.h.realtime_ns)put32(j.new_inode+44,timestamp(&s.h));
     rc=rd(&s.h,dir_at(&s.root,j.slot),j.old_dir,D);if(rc!=IFS_FS_OK)return rc;
     return commit_name(&j,name,len);
 }
@@ -1036,7 +1040,7 @@ static int write_inode(void *v,uint32_t inode,uint64_t at,const void *p,
         rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
         int tail_free=range_free(&s.g,map,scratch,oldcount);
         s.h.release(s.h.context,map);if(!tail_free)return IFS_FS_NO_SPACE;
-        rc=copy_extent(&f,scratch,oldcount);if(rc==IFS_FS_OK)rc=barrier(&s.h);
+        rc=copy_verified(&f,scratch,(uint64_t)oldcount*B);if(rc==IFS_FS_OK)rc=barrier(&s.h);
         if(rc!=IFS_FS_OK)return rc;
         j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
         put32(j.new_inode+4,scratch);put32(j.new_inode+8,scratch+oldcount-1u);
@@ -1045,7 +1049,7 @@ static int write_inode(void *v,uint32_t inode,uint64_t at,const void *p,
         rc=compact_now(v);if(rc!=IFS_FS_OK)return rc;
     }
     if((uint64_t)target*B+size-1u>UINT32_MAX)return IFS_FS_NO_SPACE;
-    if(f.first && target!=f.first){rc=copy_payload(&f,target);if(rc!=IFS_FS_OK)return rc;}
+    if(f.first && target!=f.first){rc=copy_verified(&f,target,f.size);if(rc!=IFS_FS_OK)return rc;}
     if(at>f.size) {
         rc=zero_payload(target,f.size,(uint32_t)(at-f.size));
         if(rc!=IFS_FS_OK)return rc;
@@ -1242,13 +1246,13 @@ static int execute_impl(void *v,void *token,uint64_t *moved)
         s.h.release(s.h.context,map);
         if(!free)return IFS_FS_CORRUPT;
         if(step->to<step->from) {
-            s.journal=STATE_NATIVE_PENDING;
+            s.journal=STATE_RECOVERY_REQUIRED;
             rc=native_shift(&s.h,&s.g,&f,j.old_inode,step->from,step->to);
             if(rc==IFS_FS_OK)rc=refresh();
             if(rc!=IFS_FS_OK)return rc;
             s.journal=STATE_CLEAN;*moved+=f.size;continue;
         }
-        rc=copy_extent(&f,step->to,step->count);
+        rc=copy_verified(&f,step->to,(uint64_t)step->count*B);
         if(rc==IFS_FS_OK)rc=barrier(&s.h);
         if(rc!=IFS_FS_OK)return rc;
         j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
@@ -1309,46 +1313,25 @@ static int inode_counts_impl(void *v,uint64_t *total,uint64_t *available)
     *total=*available=0;int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     *total=s.g.maxino-ROOT+1u;*available=s.free_inodes;return IFS_FS_OK;
 }
-static int label_impl(void *v,char *label,uint32_t cap,uint32_t *n)
-{
-    if(!n)return IFS_FS_INVALID;
-    *n=0;
-    int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
-    uint8_t raw[B];rc=rd(&s.h,0,raw,B);if(rc!=IFS_FS_OK)return rc;
-    uint32_t len=namelen(raw+34,6u);
-    if(!label || cap<=len)return IFS_FS_NO_SPACE;
-    copy(label,raw+34,len);label[len]=0;*n=len;return IFS_FS_OK;
-}
-static int set_label_impl(void *v,const char *label)
-{
-    int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
-    if(!label)return IFS_FS_INVALID;
-    uint32_t len=0;while(len<=6u && label[len])++len;
-    if(len>6u)return IFS_FS_INVALID;
-    uint8_t raw[B];rc=rd(&s.h,0,raw,B);if(rc!=IFS_FS_OK)return rc;
-    Intent intent={.slot=NONE,.kind=1u};
-    copy(intent.old_super,raw+34,6);copy(intent.new_super,label,len);
-    if(eq(intent.old_super,intent.new_super,6))return IFS_FS_OK;
-    return commit(&intent);
-}
-static int name_get_impl(void *v,char *name,uint32_t cap,uint32_t *n)
+/* Independent six-byte name and label fields share the same mechanics. */
+static int text_field_get(void *v,uint32_t offset,char *name,uint32_t cap,uint32_t *n)
 {
     if(!n)return IFS_FS_INVALID;
     *n=0;int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     uint8_t raw[B];rc=rd(&s.h,0,raw,B);if(rc!=IFS_FS_OK)return rc;
-    uint32_t len=namelen(raw+28,6);
+    uint32_t len=namelen(raw+offset,6u);
     if(!name||cap<=len)return IFS_FS_NO_SPACE;
-    copy(name,raw+28,len);name[len]=0;*n=len;return IFS_FS_OK;
+    copy(name,raw+offset,len);name[len]=0;*n=len;return IFS_FS_OK;
 }
-static int name_set_impl(void *v,const char *name)
+static int text_field_set(void *v,uint32_t offset,uint32_t kind,const char *name)
 {
     int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
     if(!name)return IFS_FS_INVALID;
-    uint32_t len=0;while(len<=6u&&name[len])++len;
+    uint32_t len=namelen((const uint8_t *)name,7u);
     if(len>6u)return IFS_FS_INVALID;
     uint8_t raw[B];rc=rd(&s.h,0,raw,B);if(rc!=IFS_FS_OK)return rc;
-    Intent j={.slot=NONE,.kind=3u};
-    copy(j.old_super,raw+28,6);copy(j.new_super,name,len);
+    Intent j={.slot=NONE,.kind=kind};
+    copy(j.old_super,raw+offset,6);copy(j.new_super,name,len);
     return eq(j.old_super,j.new_super,6)?IFS_FS_OK:commit(&j);
 }
 static int resize_impl(void *v,uint64_t bytes,uint32_t flags)
@@ -1436,8 +1419,7 @@ static int format_native(const IfsFsHostRuntimeV2 *h,uint32_t variant,
              * only dot and dot-dot as logical directory contents. */
             put32(raw+12,data*B+2u*D-1u);
             put32(raw+16,2u);put32(raw+20,0040755u);put32(raw+28,1u);put32(raw+32,2u);
-            if(h->realtime_ns){uint64_t sec=h->realtime_ns(h->context)/UINT64_C(1000000000);
-                uint32_t now=sec>UINT32_MAX?UINT32_MAX:(uint32_t)sec;
+            if(h->realtime_ns){uint32_t now=timestamp(h);
                 put32(raw+36,now);put32(raw+40,now);put32(raw+44,now);}
         } else if(i==data) {
             put16(raw,ROOT);raw[2]='.';
@@ -1587,18 +1569,7 @@ static int next_dir_impl(void *v,void *token,IfsFsEntryV2 *out)
 {
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     OpenState *state=find_open(token,1);
-    if(!state)return IFS_FS_INVALID;
-    while(state->next_entry<s.root.size/D) {
-        uint8_t entry_raw[D],inode_raw[I];
-        rc=rd(&s.h,dir_at(&s.root,state->next_entry++),entry_raw,D);
-        if(rc!=IFS_FS_OK)return rc;
-        uint32_t inode=get16(entry_raw);
-        if(!inode || inode==ROOT)continue;
-        Node node;rc=node_read(&s.h,&s.g,inode,&node,inode_raw);
-        if(rc==IFS_FS_OK)rc=entry(&node,entry_raw+2,namelen(entry_raw+2,MAXNAME),out);
-        return rc==IFS_FS_OK?touch_root_access():rc;
-    }
-    rc=touch_root_access();return rc==IFS_FS_OK?IFS_FS_END:rc;
+    return state?directory_next(&state->next_entry,0,out):IFS_FS_INVALID;
 }
 
 /* All exported callbacks share the same non-reentrant operation gate.
@@ -1654,10 +1625,10 @@ WRAP_VOLUME(rename_file,(void *v,const char *a,const char *b),rename_impl(v,a,b)
 WRAP_VOLUME(truncate_file,(void *v,const char *p,uint64_t n),truncate_impl(v,p,n))
 WRAP_VOLUME(query,(void *v,IfsFsVolumeInfoV2 *o),query_impl(v,o))
 WRAP_VOLUME(inode_counts,(void *v,uint64_t *t,uint64_t *a),inode_counts_impl(v,t,a))
-WRAP_VOLUME(label,(void *v,char *p,uint32_t cap,uint32_t *n),label_impl(v,p,cap,n))
-WRAP_VOLUME(set_label,(void *v,const char *p),set_label_impl(v,p))
-WRAP_VOLUME(get_name,(void *v,char *p,uint32_t cap,uint32_t *n),name_get_impl(v,p,cap,n))
-WRAP_VOLUME(set_name,(void *v,const char *p),name_set_impl(v,p))
+WRAP_VOLUME(label,(void *v,char *p,uint32_t cap,uint32_t *n),text_field_get(v,34u,p,cap,n))
+WRAP_VOLUME(set_label,(void *v,const char *p),text_field_set(v,34u,1u,p))
+WRAP_VOLUME(get_name,(void *v,char *p,uint32_t cap,uint32_t *n),text_field_get(v,28u,p,cap,n))
+WRAP_VOLUME(set_name,(void *v,const char *p),text_field_set(v,28u,3u,p))
 WRAP_VOLUME(resize_volume,(void *v,uint64_t n,uint32_t f),resize_impl(v,n,f))
 WRAP_VOLUME(check,(void *v,uint32_t flags,uint64_t *n),check_impl(v,flags,n))
 WRAP_VOLUME(trim_volume,(void *v,uint64_t o,uint64_t n),trim_impl(v,o,n))

@@ -1,7 +1,7 @@
 name: Native Common V2 BFS qualification and release
 on:
   push:
-    branches: [main]
+    branches: [main, 'development/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,6 +41,7 @@ jobs:
       - name: Independent bidirectional Linux BFS media exchange
         run: sh tests/linux-interop.sh
   publish:
+    if: github.ref == 'refs/heads/main'
     needs: [qualify, interoperability]
     runs-on: ubuntu-latest
     permissions:
