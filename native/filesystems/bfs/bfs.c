@@ -529,15 +529,45 @@ static int refresh_media(uint64_t *repaired)
     s.h.release(s.h.context,nodes);return rc;
 }
 static int refresh(void){return refresh_media(NULL);}
+/* The exclusive mount owns the validated bitmap. Publish the disk first;
+ * only then apply the exact inode delta to the in-memory accounting. A
+ * failed write or inconsistent delta leaves the session recovery-required.
+ * Resizing and native overlapping compaction still rebuild from media.
+ * The independently invoked CHECK operation always scans real media. */
+static int account_intent(const Intent *j)
+{
+    if(j->kind)return IFS_FS_OK;
+    if(!s.allocation_cache)return IFS_FS_CORRUPT;
+    Node old,n;
+    int rc=decode(&s.g,j->inode,j->old_inode,&old);
+    if(rc!=IFS_FS_OK&&rc!=IFS_FS_NOT_FOUND)return rc;
+    rc=decode(&s.g,j->inode,j->new_inode,&n);
+    if(rc!=IFS_FS_OK&&rc!=IFS_FS_NOT_FOUND)return rc;
+    uint32_t before=blocks(&old),after=blocks(&n);
+    if(s.free_blocks+before<after)return IFS_FS_CORRUPT;
+    if(!old.ino&&n.ino&&!s.free_inodes)return IFS_FS_CORRUPT;
+    if(old.ino&&!n.ino&&s.free_inodes>=s.g.maxino-ROOT+1u)return IFS_FS_CORRUPT;
+    for(uint32_t k=0;k<before;k++)if(!bit(s.allocation_cache,old.first+k))return IFS_FS_CORRUPT;
+    for(uint32_t k=0;k<after;k++){
+        uint32_t b=n.first+k;
+        if(bit(s.allocation_cache,b)&&(!before||b<old.first||b>old.last))return IFS_FS_CORRUPT;
+    }
+    if(before)range_set(s.allocation_cache,old.first,before,0);
+    if(after)range_set(s.allocation_cache,n.first,after,1);
+    s.free_blocks=s.free_blocks+before-after;
+    if(!old.ino&&n.ino)--s.free_inodes;
+    else if(old.ino&&!n.ino)++s.free_inodes;
+    if(j->inode==ROOT)s.root=n;
+    return IFS_FS_OK;
+}
 static int commit(Intent *j)
 {
     s.journal=STATE_MUTATION_PENDING;
     int rc=publish_intent(&s.h,&s.g,j);
     if(rc==IFS_FS_OK&&j->kind==2u){
         uint8_t raw[B];Geometry actual;
-        rc=geometry(&s.h,raw,&actual);if(rc==IFS_FS_OK)s.g=actual;
-    }
-    if(rc==IFS_FS_OK)rc=refresh();
+        rc=geometry(&s.h,raw,&actual);if(rc==IFS_FS_OK){s.g=actual;rc=refresh();}
+    }else if(rc==IFS_FS_OK)rc=account_intent(j);
     if(rc==IFS_FS_OK)s.journal=STATE_CLEAN;
     return rc;
 }

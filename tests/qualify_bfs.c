@@ -657,7 +657,15 @@ static void growth_intelligence(void)
 static void cached_accounting(void)
 {
     Disk *d=&disks[0];fresh(d,B,"CACHE");IfsFsHostRuntimeV2 h=host(d);
-    void *v=mount(&h);assert(core->create(v,"/A",1)==0&&core->truncate(v,"/A",1024)==0);
+    IfsFsFormatRequestV2 request={.structure_bytes=sizeof request,.variant=1,.inode_count=512,.label="CACHE"};
+    assert(options->format_options(&h,&request)==0);
+    void *v=mount(&h);unsigned initial_reads=d->reads;
+    assert(core->create(v,"/A",1)==0&&core->truncate(v,"/A",1024)==0);
+    unsigned mutation_reads=d->reads-initial_reads;
+    /* Even a single full inode-table rescan costs 64 reads on this disk.
+     * Ordinary mutations must instead apply exact allocation deltas. */
+    assert(mutation_reads<64u);
+    printf("PASS: create and allocate with 512 inode slots used %u host reads\n",mutation_reads);
     unsigned reads=d->reads;IfsFsAllocationRangeV2 page[3];uint32_t count;
     for(unsigned i=0;i<100;i++)assert(allocation->map(v,0,page,3,&count)==0&&count);
     assert(d->reads==reads);
