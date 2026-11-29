@@ -5,6 +5,7 @@
  */
 #include <infiltratr/filesystem_module_v2.h>
 #include <infiltratr/filesystem_format_choices_v2.h>
+#include <infiltratr/filesystem_media_v2.h>
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -31,6 +32,7 @@ static const IfsFsAllocationOpsV2 *allocation;
 static const IfsFsDefragOpsV2 *defrag;
 static const IfsFsFormatProfileOpsV2 *profiles;
 static const IfsFsFormatOptionsOpsV2 *options;
+static const IfsFsVolumeNameOpsV2 *names;
 static uint32_t u32(const unsigned char *p)
 { return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24; }
 static uint32_t u16(const unsigned char *p){return p[0]|(uint32_t)p[1]<<8;}
@@ -583,6 +585,41 @@ static void format_options_and_limits(void)
     puts("PASS: configurable inode count/name, inode/directory exhaustion and native 128 MiB capacity");
 }
 
+
+static void native_names_and_replace(void)
+{
+    Disk *d=&disks[0];fresh(d,B,"LABEL");IfsFsHostRuntimeV2 h=host(d);
+    h.capabilities|=IFS_FS_HOST_CLOCK;h.realtime_ns=test_clock;h.monotonic_ns=test_clock;
+    void *v=mount(&h);char namebuf[7];uint32_t len=0;
+    assert(names->get_name(v,namebuf,sizeof namebuf,&len)==0&&len==3&&!strcmp(namebuf,"BFS"));
+    assert(names->set_name(v,"SYS123")==0);
+    assert(names->get_name(v,namebuf,sizeof namebuf,&len)==0&&len==6&&!strcmp(namebuf,"SYS123"));
+    assert(vol->label(v,namebuf,sizeof namebuf,&len)==0&&!strcmp(namebuf,"LABEL"));
+    unsigned writes=d->writes;assert(names->set_name(v,"TOOLONG")==IFS_FS_INVALID&&d->writes==writes);
+    unsigned char a[513],b[777],got[777];memset(a,0xa5,sizeof a);memset(b,0x56,sizeof b);
+    assert(core->create(v,"/A",1)==0&&core->write(v,"/A",0,a,sizeof a)==0);
+    assert(core->create(v,"/B",1)==0&&core->write(v,"/B",0,b,sizeof b)==0);
+    void *old=NULL;assert(handles->open(v,"/B",IFS_FS_OPEN_READ,&old)==0);
+    assert(core->rename(v,"/MISSING","/B")==IFS_FS_NOT_FOUND);
+    assert(core->rename(v,"/A","/B")==0);
+    uint64_t n=0;assert(stat_size(v,"/A",&n)==IFS_FS_NOT_FOUND);
+    assert(core->read(v,"/B",0,got,sizeof a)==0&&!memcmp(got,a,sizeof a));
+    uint32_t count=0;assert(handles->pread(v,old,0,got,sizeof b,&count)==0&&count==sizeof b&&!memcmp(got,b,sizeof b));
+    assert(handles->close(v,old)==0);
+    assert(meta->hardlink(v,"/B","/C")==0&&core->rename(v,"/B","/C")==0);
+    assert(stat_size(v,"/B",&n)==0&&n==sizeof a);
+    assert(stat_size(v,"/C",&n)==0&&n==sizeof a);
+    clock_value+=1000000000u;
+    IfsFsEntryV2 e={.structure_bytes=sizeof e,.name=namebuf,.name_capacity=sizeof namebuf};
+    assert(core->directory_entry(v,"/",0,&e)==0);
+    IfsFsMetadataV2 m={.structure_bytes=sizeof m};
+    assert(meta->get(v,"/",&m)==0&&m.accessed_ns==(int64_t)clock_value);
+    oracle(d,v);assert(core->unmount(v)==0);
+    v=mount(&h);assert(names->get_name(v,namebuf,sizeof namebuf,&len)==0&&!strcmp(namebuf,"SYS123"));
+    assert(core->unmount(v)==0);
+    puts("PASS: independent native name, replacement rename and directory access time");
+}
+
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IONBF,0);assert(argc==2||(argc>=5&&!strcmp(argv[2],"--image")));void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
@@ -597,11 +634,11 @@ int main(int argc,char **argv)
     allocation=(const void*)api->query_group(IFS_FS_GROUP_ALLOCATION,2,2);
     defrag=(const void*)api->query_group(IFS_FS_GROUP_DEFRAG,2,2);
     profiles=(const void*)api->query_group(IFS_FS_GROUP_FORMAT_PROFILE,2,2);
-    options=ifs_fs_format_options_v2(api);
-    assert(core&&vol&&handles&&meta&&allocation&&defrag&&profiles&&options);
+    options=ifs_fs_format_options_v2(api);names=ifs_fs_volume_name_v2(api);
+    assert(core&&vol&&handles&&meta&&allocation&&defrag&&profiles&&options&&names);
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
     if(argc!=2){image_exchange(argc,argv);assert(dlclose(lib)==0);return 0;}
     puts("PASS: canonical V2 ABI discovery");
-    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();
+    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();native_names_and_replace();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
 }
