@@ -4,6 +4,7 @@
  * on-disk format, not from provider implementation helpers.
  */
 #include <infiltratr/filesystem_module_v2.h>
+#include <infiltratr/filesystem_format_choices_v2.h>
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -29,6 +30,7 @@ static const IfsFsMetadataOpsV2 *meta;
 static const IfsFsAllocationOpsV2 *allocation;
 static const IfsFsDefragOpsV2 *defrag;
 static const IfsFsFormatProfileOpsV2 *profiles;
+static const IfsFsFormatOptionsOpsV2 *options;
 static uint32_t u32(const unsigned char *p)
 { return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24; }
 static uint32_t u16(const unsigned char *p){return p[0]|(uint32_t)p[1]<<8;}
@@ -512,6 +514,75 @@ static void timestamps_and_orphans(void)
     puts("PASS: native timestamps, directory updates and reboot reclamation of zero-link inodes");
 }
 
+
+/* Configurable native inode geometry, exact independent six-byte name
+ * and label, inode exhaustion, slot reuse, and a maximum-size volume.
+ * The large device uses ordinary memory, not a private FS implementation. */
+typedef struct { unsigned char *bytes; uint64_t capacity; unsigned writes; } LargeDisk;
+static int large_read(void *ctx,uint64_t off,void *p,uint32_t n)
+{
+    LargeDisk *d=ctx;assert(n&&!(off%B)&&!(n%B)&&off<=d->capacity&&n<=d->capacity-off);
+    memcpy(p,d->bytes+off,n);return 0;
+}
+static int large_write(void *ctx,uint64_t off,const void *p,uint32_t n)
+{
+    LargeDisk *d=ctx;assert(n&&!(off%B)&&!(n%B)&&off<=d->capacity&&n<=d->capacity-off);
+    memcpy(d->bytes+off,p,n);++d->writes;return 0;
+}
+static int large_flush(void *ctx){(void)ctx;return 0;}
+static void format_options_and_limits(void)
+{
+    IfsFsFormatChoiceV2 choice={.structure_bytes=sizeof choice};
+    assert(options->choices.get_choice(0,&choice)==0&&ifs_fs_format_choice_v2_valid(&choice));
+    assert(options->choices.get_choice(1,&choice)==IFS_FS_END);
+    Disk *d=&disks[0];memset(d,0,sizeof *d);d->sector=B;IfsFsHostRuntimeV2 h=host(d);
+    IfsFsFormatRequestV2 req={.structure_bytes=sizeof req,.variant=1,.inode_count=65,.label="VOLUME",.filesystem_name="SYSBFS"};
+    unsigned writes=d->writes;req.inode_count=513;
+    assert(options->format_options(&h,&req)==IFS_FS_INVALID&&d->writes==writes);
+    req.inode_count=65;req.filesystem_name="TOOLONG";
+    assert(options->format_options(&h,&req)==IFS_FS_INVALID&&d->writes==writes);
+    req.filesystem_name="SYSBFS";
+    assert(options->format_options(&h,&req)==0);
+    assert(u32(d->image+4)==B+65*64&&!memcmp(d->image+28,"SYSBFSVOLUME",12));
+    void *v=mount(&h);
+    for(unsigned i=0;i<64;i++){char path[16];name(path,i);assert(core->create(v,path,1)==0);}
+    assert(core->create(v,"/NOINODE",1)==IFS_FS_NO_SPACE);
+    assert(core->remove(v,"/F05")==0&&core->create(v,"/REUSED",1)==0);
+    assert(core->create(v,"/NOINODE",1)==IFS_FS_NO_SPACE);
+    oracle(d,v);assert(core->unmount(v)==0);
+    req.inode_count=1;assert(options->format_options(&h,&req)==0);
+    assert(u32(d->image+4)==B+64);v=mount(&h);
+    assert(core->create(v,"/NOINODE",1)==IFS_FS_NO_SPACE);oracle(d,v);assert(core->unmount(v)==0);
+    req.inode_count=512;assert(options->format_options(&h,&req)==0);v=mount(&h);
+    for(unsigned i=0;i<510;i++){char path[16];name(path,i);assert(core->create(v,path,1)==0);}
+    assert(core->create(v,"/NOSLOT",1)==IFS_FS_NO_SPACE);
+    assert(core->remove(v,"/F05")==0&&core->create(v,"/REUSED",1)==0);
+    oracle(d,v);assert(core->unmount(v)==0);
+    LargeDisk big={.capacity=UINT64_C(128)*1024*1024};big.bytes=calloc(1,(size_t)big.capacity);assert(big.bytes);
+    IfsFsHostRuntimeV2 lh={.abi_version=2,.structure_bytes=sizeof lh,.capabilities=IFS_FS_HOST_EXCLUSIVE|IFS_FS_HOST_DURABLE,
+        .volume_bytes=big.capacity,.logical_sector_bytes=B,.physical_sector_bytes=B,.maximum_transfer_bytes=4096,
+        .context=&big,.read_at=large_read,.write_at=large_write,.flush=large_flush,.allocate=allocate,.release=release};
+    IfsFsHostRuntimeV2 too=lh;too.volume_bytes+=B;
+    assert(vol->format(&too,1,"LIMIT",0)==IFS_FS_UNSUPPORTED&&!big.writes);
+    assert(vol->format(&lh,1,"LIMIT",0)==0);
+    v=mount(&lh);IfsFsVolumeInfoV2 info={.structure_bytes=sizeof info};assert(vol->query(v,&info)==0);
+    uint64_t capacity=info.free_bytes;assert(capacity>127u*1024u*1024u);
+    assert(core->create(v,"/MAX",1)==0&&core->truncate(v,"/MAX",capacity)==0);
+    assert(vol->query(v,&info)==0&&!info.free_bytes);
+    unsigned char mark[513],got[513];memset(mark,0xac,sizeof mark);
+    assert(core->write(v,"/MAX",capacity-sizeof mark,mark,sizeof mark)==0);
+    assert(core->read(v,"/MAX",capacity-sizeof got,got,sizeof got)==0&&!memcmp(mark,got,sizeof mark));
+    assert(core->truncate(v,"/MAX",capacity+1)==IFS_FS_NO_SPACE);
+    assert(vol->resize(v,big.capacity-B,0)==IFS_FS_NO_SPACE);
+    uint64_t errors=0;assert(vol->check(v,0,&errors)==0&&!errors);
+    assert(core->unmount(v)==0);v=mount(&lh);
+    assert(core->read(v,"/MAX",capacity-sizeof got,got,sizeof got)==0&&!memcmp(mark,got,sizeof mark));
+    assert(core->remove(v,"/MAX")==0&&vol->resize(v,big.capacity-B,0)==0);
+    assert(vol->resize(v,big.capacity,0)==0&&vol->query(v,&info)==0&&info.free_bytes==capacity);
+    assert(core->unmount(v)==0);free(big.bytes);
+    puts("PASS: configurable inode count/name, inode/directory exhaustion and native 128 MiB capacity");
+}
+
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IONBF,0);assert(argc==2||(argc>=5&&!strcmp(argv[2],"--image")));void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
@@ -526,10 +597,11 @@ int main(int argc,char **argv)
     allocation=(const void*)api->query_group(IFS_FS_GROUP_ALLOCATION,2,2);
     defrag=(const void*)api->query_group(IFS_FS_GROUP_DEFRAG,2,2);
     profiles=(const void*)api->query_group(IFS_FS_GROUP_FORMAT_PROFILE,2,2);
-    assert(core&&vol&&handles&&meta&&allocation&&defrag&&profiles);
+    options=ifs_fs_format_options_v2(api);
+    assert(core&&vol&&handles&&meta&&allocation&&defrag&&profiles&&options);
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
     if(argc!=2){image_exchange(argc,argv);assert(dlclose(lib)==0);return 0;}
     puts("PASS: canonical V2 ABI discovery");
-    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();
+    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
 }

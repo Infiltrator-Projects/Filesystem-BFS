@@ -8,6 +8,7 @@
  * words. Ordinary metadata is synchronously published in native records.
  */
 #include <infiltratr/filesystem_module_v2.h>
+#include <infiltratr/filesystem_format_choices_v2.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdatomic.h>
@@ -1284,18 +1285,23 @@ static int trim_impl(void *v,uint64_t offset,uint64_t length)
     if(s.h.discard(s.h.context,offset,length)!=0)return IFS_FS_IO_ERROR;
     return barrier(&s.h);
 }
-static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,
-                       const char *label,uint32_t flags)
+static int format_native(const IfsFsHostRuntimeV2 *h,uint32_t variant,
+                         const char *label,uint32_t flags,uint32_t inodes,const char *name)
 {
     if(!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
     if(!writable(h))return IFS_FS_ACCESS;
     if((variant!=0u && variant!=1u) || flags)return IFS_FS_UNSUPPORTED;
     uint32_t len=0u;
     if(label){while(len<=6u && label[len])++len;if(len>6u)return IFS_FS_INVALID;}
-    const uint32_t data=1u+NATIVE_INODES*I/B;
+    if(!inodes)inodes=NATIVE_INODES;
+    if(inodes>NATIVE_INODES)return IFS_FS_INVALID;
+    if(!name)name="BFS";
+    uint32_t namelen=0u;while(namelen<=6u&&name[namelen])++namelen;
+    if(namelen>6u)return IFS_FS_INVALID;
+    const uint32_t start=B+inodes*I,data=(start+B-1u)/B;
     if(h->volume_bytes%B || h->volume_bytes>NATIVE_MAX_BYTES ||
        h->volume_bytes/B<data+2u*ROOT_BLOCKS)return IFS_FS_UNSUPPORTED;
-    Geometry g={data,(uint32_t)(h->volume_bytes/B),MAXINO,h->volume_bytes};
+    Geometry g={data,(uint32_t)(h->volume_bytes/B),inodes+ROOT-1u,h->volume_bytes};
     uint8_t raw[B]={0};
     int rc=durable(h,0,raw,B);if(rc!=IFS_FS_OK)return rc;
     for(uint32_t i=1u;i<data+ROOT_BLOCKS;++i) {
@@ -1308,7 +1314,8 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,
              * only dot and dot-dot as logical directory contents. */
             put32(raw+12,data*B+2u*D-1u);
             put32(raw+16,2u);put32(raw+20,0040755u);put32(raw+28,1u);put32(raw+32,2u);
-            if(h->realtime_ns){uint32_t now=(uint32_t)(h->realtime_ns(h->context)/UINT64_C(1000000000));
+            if(h->realtime_ns){uint64_t sec=h->realtime_ns(h->context)/UINT64_C(1000000000);
+                uint32_t now=sec>UINT32_MAX?UINT32_MAX:(uint32_t)sec;
                 put32(raw+36,now);put32(raw+40,now);put32(raw+44,now);}
         } else if(i==data) {
             put16(raw,ROOT);raw[2]='.';
@@ -1317,14 +1324,21 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,
         rc=wr(h,(uint64_t)i*B,raw,B);if(rc!=IFS_FS_OK)return rc;
     }
     rc=barrier(h);if(rc!=IFS_FS_OK)return rc;
-    zero(raw,B);put32(raw,MAGIC);put32(raw+4,data*B);
+    zero(raw,B);put32(raw,MAGIC);put32(raw+4,start);
     put32(raw+8,(uint32_t)(g.bytes-1u));
-    copy(raw+28,"BFS",3u);if(label)copy(raw+34,label,len);
+    copy(raw+28,name,namelen);if(label)copy(raw+34,label,len);
     /* Native clean sanity words; no persistent IFSBFS2 record in padding. */
     for(uint32_t i=12u;i<=24u;i+=4u)put32(raw+i,NONE);
     rc=durable(h,0,raw,B);if(rc!=IFS_FS_OK)return rc;
     uint32_t observed=0;
     return probe_impl(h,&observed)==IFS_FS_OK && observed==1u?IFS_FS_OK:IFS_FS_CORRUPT;
+}
+static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,const char *label,uint32_t flags)
+{ return format_native(h,variant,label,flags,0,NULL); }
+static int format_options_impl(const IfsFsHostRuntimeV2 *h,const IfsFsFormatRequestV2 *r)
+{
+    if(!r||r->structure_bytes<sizeof *r)return IFS_FS_INVALID;
+    return format_native(h,r->variant,r->label,r->flags,r->inode_count,r->filesystem_name);
 }
 static int open_state(uint32_t inode,uint32_t flags,uint32_t directory,void **out)
 {
@@ -1510,6 +1524,7 @@ WRAP_VOLUME(resize_volume,(void *v,uint64_t n,uint32_t f),resize_impl(v,n,f))
 WRAP_VOLUME(check,(void *v,uint32_t flags,uint64_t *n),check_impl(v,flags,n))
 WRAP_VOLUME(trim_volume,(void *v,uint64_t o,uint64_t n),trim_impl(v,o,n))
 WRAP_HOST(format,(const IfsFsHostRuntimeV2 *h,uint32_t v,const char *p,uint32_t f),format_impl(h,v,p,f))
+WRAP_HOST(format_options,(const IfsFsHostRuntimeV2 *h,const IfsFsFormatRequestV2 *r),format_options_impl(h,r))
 WRAP_VOLUME(map,(void *v,const char *p,uint64_t f,IfsFsExtentV2 *o,uint32_t c,uint32_t *n),map_impl(v,p,f,o,c,n))
 WRAP_VOLUME(plan,(void *v,const char *p,uint32_t policy,void **o),plan_impl(v,p,policy,o))
 WRAP_VOLUME(execute,(void *v,void *p,uint64_t *n),execute_impl(v,p,n))
@@ -1589,10 +1604,21 @@ static int format_profile(IfsFsFormatProfileV2 *p)
         .maximum_bytes=NATIVE_MAX_BYTES};
     return IFS_FS_OK;
 }
-static const IfsFsFormatProfileOpsV2 format_profile_ops={
-    .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsFormatProfileOpsV2),
+static int format_choice(uint32_t index,IfsFsFormatChoiceV2 *o)
+{
+    if(!o||o->structure_bytes<sizeof *o)return IFS_FS_INVALID;
+    if(index)return IFS_FS_END;
+    zero(o,sizeof *o);o->structure_bytes=sizeof *o;o->alternate_probe_variant=1;
+    o->profile.structure_bytes=sizeof o->profile;
+    copy(o->name,"SCO/UnixWare BFS",17u);
+    return format_profile(&o->profile);
+}
+static const IfsFsFormatOptionsOpsV2 format_profile_ops={
+    .choices={.base={.header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsFormatOptionsOpsV2),
         IFS_FS_GROUP_FORMAT_PROFILE,0,IFS_FS_FORMAT_PROFILE_DEFAULT},
-    .get_default=format_profile};
+        .get_default=format_profile},.get_choice=format_choice},
+    .options_abi=IFS_FS_GROUP_ABI_V2,.supported_options=IFS_FS_FORMAT_OPTION_ALL,
+    .format_options=format_options};
 static const IfsFsGroupHeaderV2 *group(uint32_t id,uint32_t min,uint32_t max)
 {
     if(min>IFS_FS_GROUP_ABI_V2 || max<IFS_FS_GROUP_ABI_V2)return NULL;
@@ -1602,7 +1628,7 @@ static const IfsFsGroupHeaderV2 *group(uint32_t id,uint32_t min,uint32_t max)
     if(id==IFS_FS_GROUP_VOLUME)return &volume.header;
     if(id==IFS_FS_GROUP_DEFRAG)return &defrag.header;
     if(id==IFS_FS_GROUP_ALLOCATION)return &allocation_ops.header;
-    if(id==IFS_FS_GROUP_FORMAT_PROFILE)return &format_profile_ops.header;
+    if(id==IFS_FS_GROUP_FORMAT_PROFILE)return &format_profile_ops.choices.base.header;
     return NULL;
 }
 __attribute__((used,section(".ifsmeta")))static const char identity[]="IFS-MODULE:bfs:common2";
