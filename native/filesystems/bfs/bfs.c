@@ -142,7 +142,9 @@ static int decode(const Geometry *g,uint32_t ino,const uint8_t raw[I],Node *n)
     n->ino=ino;n->first=get32(raw+4);n->last=get32(raw+8);
     n->type=get32(raw+16);n->links=get32(raw+32);
     const uint32_t end=get32(raw+12);
-    if(n->type!=(ino==ROOT?2u:1u) || !n->links)return IFS_FS_CORRUPT;
+    /* A regular zero-link inode remains allocated while its last open
+     * handle exists. It is never reachable through a directory entry. */
+    if(n->type!=(ino==ROOT?2u:1u) || (ino==ROOT&&!n->links))return IFS_FS_CORRUPT;
     if(!n->first) {
         if(n->last || ino==ROOT)return IFS_FS_CORRUPT;
         return IFS_FS_OK;
@@ -214,6 +216,11 @@ static uint32_t find_run(const Geometry *g,const uint8_t *map,uint32_t first,uin
  * counted, not treated as duplicated physical allocations. Reject
  * overlapping file extents, unreferenced inodes, duplicate names and
  * out-of-range directory entries before exposing a writable session. */
+static int inode_open(uint32_t ino)
+{
+    for(OpenState *o=s.open;o;o=o->next)if(!o->directory&&o->inode==ino)return 1;
+    return 0;
+}
 static int scan_media(const IfsFsHostRuntimeV2 *h,const Geometry *g,Node *nodes,
                       uint8_t **map_out,uint64_t *free_out,uint64_t *repaired)
 {
@@ -262,27 +269,34 @@ static int scan_media(const IfsFsHostRuntimeV2 *h,const Geometry *g,Node *nodes,
     }
     if(dot!=1u || dotdot!=1u){rc=IFS_FS_CORRUPT;goto done;}
     uint32_t incomplete=0u;
+    uint8_t reclaim[MAXINO+1u]={0};
     for(uint32_t ino=ROOT;ino<=g->maxino;++ino) {
-        if(!nodes[ino].ino || refs[ino]==nodes[ino].links)continue;
-        /* Publication increases the link count before adding a reference,
-         * and removes a reference before decreasing the count. Exactly one
-         * excess link can be repaired after full ownership validation. */
-        if(!repaired || !writable(h) || ino==ROOT || incomplete ||
-           refs[ino]>=nodes[ino].links || nodes[ino].links-refs[ino]!=1u) {
-            rc=IFS_FS_CORRUPT;goto done;
+        if(!nodes[ino].ino)continue;
+        uint32_t links=nodes[ino].links;
+        if(!links){
+            if(refs[ino]){rc=IFS_FS_CORRUPT;goto done;}
+            /* The mounted session owns live unlinked handles. A reboot
+             * destroys those handles, so zero-link inodes become reclaimable. */
+            if(current && h==&s.h && inode_open(ino))continue;
+            if(!repaired||!writable(h)){rc=IFS_FS_CORRUPT;goto done;}
+            reclaim[ino]=1;continue;
         }
-        incomplete=ino;
+        if(refs[ino]==links)continue;
+        if(!repaired||!writable(h)||ino==ROOT||incomplete||
+           refs[ino]>=links||links-refs[ino]!=1u){rc=IFS_FS_CORRUPT;goto done;}
+        incomplete=ino;reclaim[ino]=1;
     }
     if(used>g->total-g->data){rc=IFS_FS_CORRUPT;goto done;}
-    if(incomplete){
-        uint8_t raw[I];Node n=nodes[incomplete];
-        rc=rd(h,inode_at(incomplete),raw,I);if(rc!=IFS_FS_OK)goto done;
-        if(refs[incomplete])put32(raw+32,refs[incomplete]);
-        else zero(raw,I);
-        rc=durable(h,inode_at(incomplete),raw,I);if(rc!=IFS_FS_OK)goto done;
-        if(refs[incomplete])nodes[incomplete].links=refs[incomplete];
+    /* Validate every extent and namespace reference before repairing any
+     * record. A live zero-link inode retains its allocation until close. */
+    for(uint32_t ino=ROOT+1u;ino<=g->maxino;++ino)if(reclaim[ino]){
+        uint8_t raw[I];Node n=nodes[ino];
+        rc=rd(h,inode_at(ino),raw,I);if(rc!=IFS_FS_OK)goto done;
+        if(refs[ino])put32(raw+32,refs[ino]);else zero(raw,I);
+        rc=durable(h,inode_at(ino),raw,I);if(rc!=IFS_FS_OK)goto done;
+        if(refs[ino])nodes[ino].links=refs[ino];
         else {uint32_t count=blocks(&n);if(count)range_set(map,n.first,count,0);
-            used-=count;zero(&nodes[incomplete],sizeof nodes[incomplete]);}
+            used-=count;zero(&nodes[ino],sizeof nodes[ino]);}
         ++*repaired;
     }
     *free_out=g->total-g->data-used;
@@ -453,13 +467,23 @@ static int publish_intent(const IfsFsHostRuntimeV2 *h,const Geometry *g,const In
         }else if(!a&&b){
             if(!n.ino||n.links!=(old.ino?old.links:0u)+1u)return IFS_FS_CORRUPT;
         }else if(!old.ino||!n.ino||old.links!=n.links)return IFS_FS_CORRUPT;
-    }else if(!old.ino||!n.ino||old.links!=n.links)return IFS_FS_CORRUPT;
+    }else if(!old.ino||(!n.ino?old.links!=0u:old.links!=n.links))return IFS_FS_CORRUPT;
     if(!eq(j->old_inode,j->new_inode,I)){
         rc=durable(h,inode_at(j->inode),j->new_inode,I);
         if(rc!=IFS_FS_OK)return rc;
     }
-    if(b&&!eq(j->old_dir,j->new_dir,D))
-        return durable(h,dir_at(&root,j->slot),j->new_dir,D);
+    if(b&&!eq(j->old_dir,j->new_dir,D)){
+        rc=durable(h,dir_at(&root,j->slot),j->new_dir,D);if(rc!=IFS_FS_OK)return rc;
+    }
+    if(j->slot!=NONE&&h->realtime_ns){
+        rc=rd(h,inode_at(ROOT),raw,I);if(rc!=IFS_FS_OK)return rc;
+        uint64_t sec=h->realtime_ns(h->context)/UINT64_C(1000000000);
+        uint32_t now=sec>UINT32_MAX?UINT32_MAX:(uint32_t)sec;
+        if(get32(raw+40)!=now||get32(raw+44)!=now){
+            put32(raw+40,now);put32(raw+44,now);
+            return durable(h,inode_at(ROOT),raw,I);
+        }
+    }
     return IFS_FS_OK;
 }
 static void info(IfsFsVolumeInfoV2 *o)
@@ -581,13 +605,28 @@ static int list_impl(void *v,const char *path,uint32_t nth,IfsFsEntryV2 *o)
     }
     return IFS_FS_END;
 }
+/* Access time is a native inode field. A read-only or clockless host
+ * must not fabricate it or mutate the medium. */
+static int touch_access(uint32_t ino,uint8_t raw[I])
+{
+    if(!writable(&s.h)||!s.h.realtime_ns||s.plan)return IFS_FS_OK;
+    uint64_t sec=s.h.realtime_ns(s.h.context)/UINT64_C(1000000000);
+    uint32_t now=sec>UINT32_MAX?UINT32_MAX:(uint32_t)sec;
+    if(get32(raw+36)==now)return IFS_FS_OK;
+    put32(raw+36,now);s.journal=STATE_MUTATION_PENDING;
+    int rc=durable(&s.h,inode_at(ino),raw,I);
+    if(rc==IFS_FS_OK)s.journal=STATE_CLEAN;
+    return rc;
+}
 static int read_impl(void *v,const char *path,uint64_t at,void *p,uint32_t n)
 {
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     Node f;uint8_t raw[I];rc=lookup(&s.h,&s.g,&s.root,path,&f,NULL,raw);
     if(rc!=IFS_FS_OK)return rc;
     if(f.type!=1u || (!p && n) || at>f.size || n>f.size-at)return IFS_FS_INVALID;
-    return n?rd(&s.h,(uint64_t)f.first*B+at,p,n):IFS_FS_OK;
+    if(!n)return IFS_FS_OK;
+    rc=rd(&s.h,(uint64_t)f.first*B+at,p,n);
+    return rc==IFS_FS_OK?touch_access(f.ino,raw):rc;
 }
 static uint32_t timestamp(void)
 {
@@ -665,7 +704,7 @@ static void set_extent(uint8_t raw[I],uint32_t start,uint32_t size,uint32_t coun
     put32(raw+4,start);
     put32(raw+8,size?start+count-1u:0u);
     put32(raw+12,size?(uint32_t)((uint64_t)start*B+size-1u):NONE);
-    put32(raw+40,timestamp());put32(raw+44,timestamp());
+    if(s.h.realtime_ns){uint32_t now=timestamp();put32(raw+40,now);put32(raw+44,now);}
 }
 static void new_extent(uint8_t raw[I],uint32_t start,uint32_t size)
 { set_extent(raw,start,size,size?(size-1u)/B+1u:0u); }
@@ -809,6 +848,7 @@ static int create_impl(void *v,const char *path,uint32_t type)
     put16(j.new_inode,j.inode);put32(j.new_inode+16,1u);
     put32(j.new_inode+20,0100644u);put32(j.new_inode+32,1u);
     new_extent(j.new_inode,0,0);
+    if(s.h.realtime_ns)put32(j.new_inode+36,timestamp());
     return commit_name(&j,name,len);
 }
 /* The allocator uses the same native compaction engine as DEFRAG.
@@ -831,19 +871,17 @@ static int remove_impl(void *v,const char *path)
     Intent j={0};Node f;
     rc=lookup(&s.h,&s.g,&s.root,path,&f,&j.slot,j.old_inode);
     if(rc!=IFS_FS_OK)return rc;
-    if(f.links==1u)
-        for(OpenState *state=s.open;state;state=state->next)
-            if(!state->directory && state->inode==f.ino)return IFS_FS_BUSY;
+    const int deferred=f.links==1u&&inode_open(f.ino);
     j.inode=f.ino;
     rc=rd(&s.h,dir_at(&s.root,j.slot),j.old_dir,D);if(rc!=IFS_FS_OK)return rc;
-    if(f.links>1u){
+    if(f.links>1u||deferred){
         copy(j.new_inode,j.old_inode,I);put32(j.new_inode+32,f.links-1u);
         if(s.h.realtime_ns)put32(j.new_inode+44,timestamp());
     }
     rc=commit(&j);if(rc!=IFS_FS_OK)return rc;
     /* Original SCO heuristic: reclaim a large gap followed only by a
      * small final file. The unlink is already durable before compaction. */
-    if(f.links==1u&&blocks(&f)>=500u){
+    if(f.links==1u&&!deferred&&blocks(&f)>=500u){
         Node next={0};unsigned following=0;
         for(uint32_t ino=ROOT;ino<=s.g.maxino;++ino){
             Node peer;uint8_t raw[I];rc=node_read(&s.h,&s.g,ino,&peer,raw);
@@ -868,6 +906,7 @@ static int rename_impl(void *v,const char *oldpath,const char *newpath)
     rc=lookup(&s.h,&s.g,&s.root,oldpath,&f,&j.slot,j.old_inode);
     if(rc!=IFS_FS_OK)return rc;
     j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
+    if(s.h.realtime_ns)put32(j.new_inode+44,timestamp());
     rc=rd(&s.h,dir_at(&s.root,j.slot),j.old_dir,D);if(rc!=IFS_FS_OK)return rc;
     return commit_name(&j,name,len);
 }
@@ -1124,7 +1163,9 @@ static int execute_impl(void *v,void *token,uint64_t *moved)
         if(rc==IFS_FS_OK)rc=barrier(&s.h);
         if(rc!=IFS_FS_OK)return rc;
         j.inode=f.ino;copy(j.new_inode,j.old_inode,I);
-        set_extent(j.new_inode,step->to,f.size,step->count);
+        /* Relocation changes physical addresses, not file timestamps. */
+        put32(j.new_inode+4,step->to);put32(j.new_inode+8,step->to+step->count-1u);
+        put32(j.new_inode+12,(uint32_t)((uint64_t)step->to*B+f.size-1u));
         rc=commit(&j);if(rc!=IFS_FS_OK)return rc;
         *moved+=f.size;
     }
@@ -1325,9 +1366,23 @@ static int close_state(void *token,uint32_t directory)
     while(*link && ((*link)->token!=(uintptr_t)token ||
                     (*link)->directory!=directory))link=&(*link)->next;
     if(!*link)return IFS_FS_INVALID;
-    OpenState *state=*link;*link=state->next;
-    s.h.release(s.h.context,state);
-    return IFS_FS_OK;
+    OpenState *state=*link;uint32_t ino=state->inode;
+    /* Reclaim only on the last open handle, without reusing an inode
+     * that a surviving handle still references. A failed close leaves
+     * recovery to the normal native orphan scan. */
+    int rc=IFS_FS_OK;
+    if(!directory&&!pending(s.journal)){
+        Node n;Intent j={.inode=ino,.slot=NONE};
+        rc=node_read(&s.h,&s.g,ino,&n,j.old_inode);
+        if(rc==IFS_FS_OK&&!n.links){
+            int other=0;
+            for(OpenState *o=s.open;o;o=o->next)
+                if(o!=state&&!o->directory&&o->inode==ino){other=1;break;}
+            if(!other){if(s.plan)return IFS_FS_BUSY;rc=commit(&j);}
+        }
+    }
+    *link=state->next;s.h.release(s.h.context,state);
+    return rc;
 }
 static int pread_impl(void *v,void *token,uint64_t offset,void *destination,
                       uint32_t capacity,uint32_t *read_bytes)
@@ -1344,6 +1399,7 @@ static int pread_impl(void *v,void *token,uint64_t offset,void *destination,
     uint32_t count=capacity;
     if(count>file.size-offset)count=(uint32_t)(file.size-offset);
     rc=count?rd(&s.h,(uint64_t)file.first*B+offset,destination,count):IFS_FS_OK;
+    if(rc==IFS_FS_OK&&count)rc=touch_access(file.ino,raw);
     if(rc==IFS_FS_OK)*read_bytes=count;
     return rc;
 }

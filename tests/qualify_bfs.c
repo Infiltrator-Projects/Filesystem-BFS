@@ -186,7 +186,6 @@ static void handles_and_metadata(void)
     assert(meta->hardlink(v,"/A","/B")==IFS_FS_OK);
     assert(core->rename(v,"/A","/C")==IFS_FS_OK);
     assert(core->remove(v,"/C")==IFS_FS_OK);
-    assert(core->remove(v,"/B")==IFS_FS_BUSY);
     assert(handles->pread(v,f,0,b,sizeof b,&n)==IFS_FS_OK&&n==sizeof a+37);
     for(unsigned i=0;i<37;i++)assert(!b[i]);
     assert(!memcmp(a,b+37,sizeof a));
@@ -202,7 +201,22 @@ static void handles_and_metadata(void)
     oracle(&disks[0],v);oracle(&disks[1],w);
     assert(core->unmount(v)==IFS_FS_OK&&core->unmount(w)==IFS_FS_OK);
     v=mount(&h);assert(meta->get(v,"/B",&m)==IFS_FS_OK&&m.owner==123);
-    assert(core->remove(v,"/B")==IFS_FS_OK);assert(core->unmount(v)==IFS_FS_OK);
+    void *a1=NULL,*a2=NULL;IfsFsVolumeInfoV2 before_free={.structure_bytes=sizeof before_free},after_free=before_free;
+    assert(handles->open(v,"/B",IFS_FS_OPEN_READ|IFS_FS_OPEN_WRITE,&a1)==0);
+    assert(handles->open(v,"/B",IFS_FS_OPEN_READ,&a2)==0);
+    assert(vol->query(v,&before_free)==0);
+    assert(core->remove(v,"/B")==0);
+    uint64_t missing=0;assert(stat_size(v,"/B",&missing)==IFS_FS_NOT_FOUND);
+    assert(vol->query(v,&after_free)==0&&after_free.free_bytes==before_free.free_bytes);
+    assert(handles->pread(v,a2,37,b,sizeof a,&n)==0&&n==sizeof a&&!memcmp(a,b,sizeof a));
+    assert(handles->pwrite(v,a1,37,a,sizeof a,&n)==0&&n==sizeof a);
+    assert(core->create(v,"/B",1)==0);
+    assert(handles->close(v,a1)==0);
+    assert(handles->pread(v,a2,37,b,sizeof a,&n)==0&&n==sizeof a&&!memcmp(a,b,sizeof a));
+    assert(handles->close(v,a2)==0);
+    assert(vol->query(v,&after_free)==0&&after_free.free_bytes>before_free.free_bytes);
+    assert(stat_size(v,"/B",&missing)==0&&!missing);
+    assert(core->remove(v,"/B")==0);oracle(&disks[0],v);assert(core->unmount(v)==0);
     /* Historical inode mode bits may be garbage; vnode type controls kind. */
     fresh(&disks[0],B,"MODE");h=host(&disks[0]);v=mount(&h);
     assert(core->create(v,"/MODE",1)==IFS_FS_OK&&core->unmount(v)==IFS_FS_OK);
@@ -460,6 +474,44 @@ static void automatic_compaction(void)
     puts("PASS: automatic fragmented-space compaction, native deletion heuristic, full-volume overwrite");
 }
 
+
+static uint64_t clock_value;
+static uint64_t test_clock(void *ctx){(void)ctx;return clock_value;}
+static void timestamps_and_orphans(void)
+{
+    Disk *d=&disks[0];fresh(d,B,"CLOCK");
+    IfsFsHostRuntimeV2 h=host(d);h.capabilities|=IFS_FS_HOST_CLOCK;
+    h.realtime_ns=test_clock;h.monotonic_ns=test_clock;
+    clock_value=UINT64_C(1000)*1000000000u;
+    void *v=mount(&h);assert(core->create(v,"/A",1)==0);
+    IfsFsMetadataV2 m={.structure_bytes=sizeof m};
+    assert(meta->get(v,"/A",&m)==0&&m.accessed_ns==(int64_t)clock_value&&m.modified_ns==(int64_t)clock_value&&m.changed_ns==(int64_t)clock_value);
+    assert(meta->get(v,"/",&m)==0&&m.modified_ns==(int64_t)clock_value);
+    clock_value+=1000000000u;unsigned char data[513];memset(data,0x35,sizeof data);
+    assert(core->write(v,"/A",0,data,sizeof data)==0);
+    assert(meta->get(v,"/A",&m)==0&&m.modified_ns==(int64_t)clock_value&&m.changed_ns==(int64_t)clock_value);
+    clock_value+=1000000000u;
+    assert(core->read(v,"/A",0,data,sizeof data)==0);
+    assert(meta->get(v,"/A",&m)==0&&m.accessed_ns==(int64_t)clock_value&&m.modified_ns==(int64_t)(clock_value-1000000000u));
+    clock_value+=1000000000u;
+    assert(meta->hardlink(v,"/A","/B")==0&&core->rename(v,"/B","/C")==0);
+    assert(meta->get(v,"/",&m)==0&&m.modified_ns==(int64_t)clock_value);
+    assert(meta->get(v,"/A",&m)==0&&m.changed_ns==(int64_t)clock_value);
+    assert(core->remove(v,"/C")==0&&core->unmount(v)==0);
+    /* Reconstruct a crashed native open-but-unlinked file from raw media.
+     * A reboot has no surviving handles; reclaim its extent and inode. */
+    uint32_t root=u32(d->image+B+4)*B,slot=0;
+    for(unsigned k=2;k<u32(d->image+B+12)/16;k++){
+        if(k>=512)break;
+        if(u16(d->image+root+k*16)==3){slot=k;break;}
+    }
+    assert(slot);memset(d->image+root+slot*16,0,16);p32(d->image+B+64+32,0);
+    memcpy(d->durable,d->image,SIZE);
+    v=mount(&h);uint64_t len=0;assert(stat_size(v,"/A",&len)==IFS_FS_NOT_FOUND);
+    assert(!u16(d->image+B+64));oracle(d,v);assert(core->unmount(v)==0);
+    puts("PASS: native timestamps, directory updates and reboot reclamation of zero-link inodes");
+}
+
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IONBF,0);assert(argc==2||(argc>=5&&!strcmp(argv[2],"--image")));void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
@@ -478,6 +530,6 @@ int main(int argc,char **argv)
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
     if(argc!=2){image_exchange(argc,argv);assert(dlclose(lib)==0);return 0;}
     puts("PASS: canonical V2 ABI discovery");
-    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();
+    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
 }
