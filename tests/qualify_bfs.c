@@ -635,13 +635,36 @@ static void growth_intelligence(void)
     assert(core->create(v,"/A",1)==0&&core->write(v,"/A",0,data,60*B)==0);
     assert(core->create(v,"/B",1)==0&&core->truncate(v,"/B",100*B)==0);
     assert(vol->query(v,&info)==0&&info.free_bytes==100*B);
+    assert(core->unmount(v)==0);
+    memcpy(original,d->durable,SIZE);v=mount(&h);
     memset(data+60*B,0x91,80*B);
+    d->events=0;
     assert(core->write(v,"/A",60*B,data+60*B,80*B)==0);
+    unsigned limit=d->events;
     assert(core->read(v,"/A",0,got,sizeof got)==0&&!memcmp(data,got,sizeof got));
     memset(got,1,100*B);assert(core->read(v,"/B",0,got,100*B)==0);
     for(unsigned i=0;i<100*B;i++)assert(!got[i]);
     assert(vol->query(v,&info)==0&&info.free_bytes==20*B);
     oracle(d,v);assert(core->unmount(v)==0);
+    /* Reboot after each failure in this multi-stage algorithm, including
+     * disjoint copying, overlapping native compaction and final extension.
+     * Old or fully published new length is acceptable, but every byte
+     * already visible in A and B must survive. */
+    for(unsigned fault=1;fault<=limit;fault++){
+        memcpy(d->image,original,SIZE);memcpy(d->durable,original,SIZE);
+        d->fail=0;v=mount(&h);d->events=0;d->fail=fault;
+        assert(core->write(v,"/A",60*B,data+60*B,80*B)!=0);
+        assert(core->unmount(v)==0);memcpy(d->image,d->durable,SIZE);
+        d->fail=0;v=mount(&h);
+        uint64_t size=0;
+        assert(stat_size(v,"/A",&size)==0&&(size==60*B||size==140*B));
+        assert(core->read(v,"/A",0,got,(uint32_t)size)==0&&!memcmp(data,got,(size_t)size));
+        assert(core->read(v,"/B",0,got,100*B)==0);
+        for(unsigned k=0;k<100*B;k++)assert(!got[k]);
+        assert(vol->query(v,&info)==0&&info.free_bytes==(size==60*B?100*B:20*B));
+        oracle(d,v);assert(core->unmount(v)==0);
+    }
+    printf("PASS: %u individual interruption points in two-stage growth relocation\n",limit);
     fresh(d,B,"TRUNC");h=host(d);v=mount(&h);
     assert(core->create(v,"/LARGE",1)==0&&core->truncate(v,"/LARGE",500*B)==0);
     assert(core->create(v,"/SMALL",1)==0&&core->truncate(v,"/SMALL",10*B)==0);
