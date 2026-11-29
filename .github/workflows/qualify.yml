@@ -18,7 +18,8 @@ jobs:
           command -v pdfinfo >/dev/null || (sudo apt-get update && sudo apt-get install -y poppler-utils)
           pdfinfo docs/BFS.pdf
           pdftotext docs/BFS.pdf /tmp/bfs-manual.txt
-          grep -q 'Version 0.1.4' /tmp/bfs-manual.txt
+          grep -Fq "Version $(cat VERSION)" /tmp/bfs-manual.txt
+          pdftoppm -r 72 -png -f 16 -l 16 docs/BFS.pdf /tmp/bfs-manual-page >/dev/null
           grep -q '128 MiB' /tmp/bfs-manual.txt
           make check
           truncate -s 2M build/foreign.img
@@ -73,4 +74,4 @@ jobs:
             exit 0
           fi
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "BFS v$version" --notes "Native Common V2 BFS format compatibility, independent Linux read/write exchange, original compaction recovery, configurable formatting, deferred unlink, capacity qualification, native two-stage growth, inode accounting, serialized append and efficient allocation caching." dist/*.deb "$run"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "BFS v$version" --notes "Stable native Common V2 BFS implementation; original UnixWare runtime, physical endurance and UEFI execution remain separate qualification. Native format compatibility, independent Linux read/write exchange, original compaction recovery, configurable formatting, deferred unlink, capacity qualification, native two-stage growth, inode accounting, serialized append and efficient allocation caching." dist/*.deb "$run"

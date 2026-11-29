@@ -18,3 +18,9 @@ Common V2 exposes optional native format parameters (1-512 inodes, independent s
 ## Version 0.1.4 allocation and accounting
 
 Two-stage native growth relocation, complete-truncation compaction, adaptive native default inode count and serialized append are implemented. Inode capacity is reported through the optional Common V2 suffix. Exclusive mounts retain validated allocation data and apply durable inode deltas; the explicit check always scans actual media. No new on-disk structures are introduced. The inode-count default is max(1,min(512,volume_blocks/100)). The original UnixWare runtime has not been executed.
+
+## Stable v1.0.0 acceptance
+
+The exact v0.1.4 implementation at `33b88d44fa71db6e427c967e2d1664bdd7a24e0e` passed [qualification and publication run 46208115552](https://github.com/Infiltrator-Projects/Filesystem-BFS/actions/runs/46208115552). The stable v1.0.0 promotion retains the same C source, tests and Common V2 dependency (`5be5da90488d748a2375b2a850236724e3b4ca76`). Publication requires the same automated gates at the new version.
+
+Original SCO/UnixWare runtime round trips, physical power-loss/sector-tear endurance, sustained concurrency/fuzzing and consumer integration including actual BOOT/UEFI execution remain separate qualification activities. No claim is made that every interrupted multi-record mutation is recoverable by original fsck, or that in-place multi-sector overwrites are power-loss atomic. No additional native programming defect is identified in the accepted implementation scope.
