@@ -23,10 +23,12 @@ void *memcpy(void *dst,const void *src,size_t n)
 { volatile unsigned char *p=dst;const volatile unsigned char *q=src;while(n--)*p++=*q++;return dst; }
 
 enum { B=512, I=64, D=16, ROOT=2, MAXINO=513, MAXNAME=14,
-       NATIVE_INODES=512, ROOT_BLOCKS=16, DIR_LIMIT=4096,
+       NATIVE_INODES=512, ROOT_BLOCKS=16, DIR_LIMIT=512,
        JOFF=64, JLEN=224 };
 #define MAGIC UINT32_C(0x1badface)
 #define NONE UINT32_MAX
+/* UnixWare documents 128 MiB as the supported boot filesystem limit. */
+#define NATIVE_MAX_BYTES (UINT64_C(128)*1024u*1024u)
 /* These values differ from the native clean sentinel in one byte and lie
  * outside the largest BFS block address. The other native relocation word
  * stays unchanged. The reversible sequence is PREPARE, REDO, PREPARE, clean. */
@@ -457,7 +459,7 @@ static int external_journal(const IfsFsHostRuntimeV2 *h,const Geometry *g,const 
         for(uint32_t candidate=g->data;candidate<limit;++candidate)
             if(!bit(map,candidate)){slot=candidate;break;}
         h->release(h->context,map);
-        if(!slot)return IFS_FS_NO_SPACE;
+        if(slot==NONE)return IFS_FS_NO_SPACE;
         encode_journal(record,g,j);
         copy(record,external_magic,8);put32(record+8,slot);
         rc=durable(h,(uint64_t)slot*B,record,B);
@@ -1398,7 +1400,7 @@ static int resize_impl(void *v,uint64_t bytes,uint32_t flags)
 {
     int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
     if(flags || bytes%B || bytes<=(uint64_t)s.g.data*B ||
-       bytes>s.h.volume_bytes || bytes>UINT64_C(0x100000000))
+       bytes>s.h.volume_bytes || bytes>NATIVE_MAX_BYTES)
         return IFS_FS_INVALID;
     const uint32_t total=(uint32_t)(bytes/B);
     if(total==s.g.total)return IFS_FS_OK;
@@ -1451,8 +1453,8 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,
     uint32_t len=0u;
     if(label){while(len<=6u && label[len])++len;if(len>6u)return IFS_FS_INVALID;}
     const uint32_t data=1u+NATIVE_INODES*I/B;
-    if(h->volume_bytes%B || h->volume_bytes>UINT64_C(0x100000000) ||
-       h->volume_bytes/B<=data+ROOT_BLOCKS)return IFS_FS_UNSUPPORTED;
+    if(h->volume_bytes%B || h->volume_bytes>NATIVE_MAX_BYTES ||
+       h->volume_bytes/B<data+2u*ROOT_BLOCKS)return IFS_FS_UNSUPPORTED;
     Geometry g={data,(uint32_t)(h->volume_bytes/B),MAXINO,h->volume_bytes};
     uint8_t raw[B]={0};
     int rc=durable(h,0,raw,B);if(rc!=IFS_FS_OK)return rc;
@@ -1462,8 +1464,12 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,
         if(i==1u) {
             put16(raw,ROOT);put32(raw+4,data);
             put32(raw+8,data+ROOT_BLOCKS-1u);
-            put32(raw+12,(data+ROOT_BLOCKS)*B-1u);
-            put32(raw+16,2u);put32(raw+20,0040755u);put32(raw+32,2u);
+            /* SCO mkfs reserves the full directory extent but exposes
+             * only dot and dot-dot as logical directory contents. */
+            put32(raw+12,data*B+2u*D-1u);
+            put32(raw+16,2u);put32(raw+20,0040755u);put32(raw+28,1u);put32(raw+32,2u);
+            if(h->realtime_ns){uint32_t now=(uint32_t)(h->realtime_ns(h->context)/UINT64_C(1000000000));
+                put32(raw+36,now);put32(raw+40,now);put32(raw+44,now);}
         } else if(i==data) {
             put16(raw,ROOT);raw[2]='.';
             put16(raw+D,ROOT);raw[D+2]='.';raw[D+3]='.';
@@ -1723,9 +1729,9 @@ static int format_profile(IfsFsFormatProfileV2 *p)
         .flags=IFS_FS_FORMAT_ACCEPTS_LABEL|IFS_FS_FORMAT_REQUIRE_CHECK,
         .format_variant=1u,.probe_variant=1u,.exact_block_bytes=B,
         .layout=IFS_FS_LAYOUT_CONTIGUOUS_FILE,
-        .minimum_bytes=(uint64_t)(1u+NATIVE_INODES*I/B+ROOT_BLOCKS+1u)*B,
+        .minimum_bytes=(uint64_t)(1u+NATIVE_INODES*I/B+2u*ROOT_BLOCKS)*B,
         .recommended_bytes=2u*1024u*1024u,
-        .maximum_bytes=UINT64_C(0x100000000)};
+        .maximum_bytes=NATIVE_MAX_BYTES};
     return IFS_FS_OK;
 }
 static const IfsFsFormatProfileOpsV2 format_profile_ops={

@@ -163,7 +163,7 @@ int main(int argc,char **argv){
     profile.structure_bytes=sizeof profile;
     assert(profiles->get_default(&profile)==IFS_FS_OK&&ifs_fs_format_profile_v2_valid(&profile));
     assert(profile.layout==IFS_FS_LAYOUT_CONTIGUOUS_FILE&&profile.exact_block_bytes==B);
-    assert(profile.recommended_bytes==SIZE&&profile.maximum_bytes==UINT64_C(0x100000000));
+    assert(profile.recommended_bytes==SIZE&&profile.maximum_bytes==UINT64_C(128)*1024u*1024u);
     /* The advertised minimum must format and probe; one block less must fail. */
     IfsFsHostRuntimeV2 small=h;small.volume_bytes=profile.minimum_bytes-B;
     assert(vol->format(&small,profile.format_variant,"BFS",0)==IFS_FS_UNSUPPORTED);

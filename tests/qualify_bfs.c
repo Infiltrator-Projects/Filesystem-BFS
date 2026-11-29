@@ -71,6 +71,8 @@ static void fresh(Disk *d,uint32_t sector,const char *label)
     memset(d,0,sizeof *d);d->sector=sector;
     IfsFsHostRuntimeV2 h=host(d);
     assert(vol->format(&h,1,label,0)==IFS_FS_OK);
+    uint32_t root=u32(d->image+B+4);
+    assert(u32(d->image+B+8)==root+15u&&u32(d->image+B+12)==root*B+31u);
 }
 static int stat_size(void *v,const char *path,uint64_t *size)
 {

@@ -6,3 +6,5 @@ New formats use a standard clean superblock and zero padding. No deployed privat
 The Common V2 engine is the sole provider. No kernel or external formatter is used in production. Independent test oracles may use other implementations on disposable images. No claim of original UnixWare interoperability is made without an actual round trip.
 
 Historical protocol reference: https://github.com/calmsacibis995/uw7-src/blob/master/usr/src/common/cmd/fs.d/bfs/fsck.c and https://github.com/calmsacibis995/svr4-src/blob/main/uts/i386/fs/bfs/bfs_compact.c (behavioural reference only, no proprietary source copied).
+
+The default native format now follows the historical mkfs root geometry: 16 blocks allocated but only two directory records initially visible, group 1, and at most 512 directory entries. The formatter and resize operation enforce the documented 128 MiB UnixWare limit. The 32-bit disk fields can encode larger foreign images; that is not a claim that original UnixWare supports such images. Historical mkfs source: https://github.com/calmsacibis995/uw7-src/blob/master/usr/src/common/cmd/fs.d/bfs/mkfs.c .
