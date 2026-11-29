@@ -811,6 +811,19 @@ static int create_impl(void *v,const char *path,uint32_t type)
     new_extent(j.new_inode,0,0);
     return commit_name(&j,name,len);
 }
+/* The allocator uses the same native compaction engine as DEFRAG.
+ * No consumer-specific or duplicate filesystem implementation. */
+static int plan_impl(void *,const char *,uint32_t,void **);
+static int execute_impl(void *,void *,uint64_t *);
+static int verify_impl(void *,void *);
+static int compact_now(void *v)
+{
+    void *p=NULL;uint64_t moved=0;int rc=plan_impl(v,"/",0,&p);
+    if(rc!=IFS_FS_OK)return rc;
+    rc=execute_impl(v,p,&moved);
+    if(rc==IFS_FS_OK)rc=verify_impl(v,p);
+    drop_plan();return rc;
+}
 static int remove_impl(void *v,const char *path)
 {
     int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
@@ -827,7 +840,20 @@ static int remove_impl(void *v,const char *path)
         copy(j.new_inode,j.old_inode,I);put32(j.new_inode+32,f.links-1u);
         if(s.h.realtime_ns)put32(j.new_inode+44,timestamp());
     }
-    return commit(&j);
+    rc=commit(&j);if(rc!=IFS_FS_OK)return rc;
+    /* Original SCO heuristic: reclaim a large gap followed only by a
+     * small final file. The unlink is already durable before compaction. */
+    if(f.links==1u&&blocks(&f)>=500u){
+        Node next={0};unsigned following=0;
+        for(uint32_t ino=ROOT;ino<=s.g.maxino;++ino){
+            Node peer;uint8_t raw[I];rc=node_read(&s.h,&s.g,ino,&peer,raw);
+            if(rc==IFS_FS_NOT_FOUND)continue;
+            if(rc!=IFS_FS_OK)return rc;
+            if(peer.first>f.last){next=peer;++following;}
+        }
+        if(following==1u&&blocks(&next)<=10u)return compact_now(v);
+    }
+    return IFS_FS_OK;
 }
 static int rename_impl(void *v,const char *oldpath,const char *newpath)
 {
@@ -845,9 +871,8 @@ static int rename_impl(void *v,const char *oldpath,const char *newpath)
     rc=rd(&s.h,dir_at(&s.root,j.slot),j.old_dir,D);if(rc!=IFS_FS_OK)return rc;
     return commit_name(&j,name,len);
 }
-/* Ordinary overwrite uses copy-on-write. Appending into the existing
- * extent is safe only when every newly required block is unowned.
- * The old logical payload is never overwritten before journal commit. */
+/* Prefer copy-on-write when space permits. Native BFS also permits
+ * overwriting existing blocks on a full volume, without relocation. */
 static int zero_payload(uint32_t target,uint64_t at,uint32_t length)
 {
     uint8_t buffer[4096]={0};
@@ -865,21 +890,28 @@ static int write_inode(void *v,uint32_t inode,uint64_t at,const void *p,
 {
     int rc=mutate(v,0);if(rc!=IFS_FS_OK)return rc;
     Node f;Intent j={0};j.slot=NONE;
-    rc=node_read(&s.h,&s.g,inode,&f,j.old_inode);
-    if(rc!=IFS_FS_OK)return rc;
-    if(f.type!=1u || (!p && n && !zeros) || at>UINT32_MAX-n)
-        return IFS_FS_INVALID;
-    if(!n)return IFS_FS_OK;
-    uint32_t end=(uint32_t)(at+n),size=end>f.size?end:f.size;
-    uint32_t count=(size-1u)/B+1u,target=0u;
-    uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
-    const uint32_t oldcount=blocks(&f);
-    if(at==f.size && f.first && count>=oldcount &&
-       (count==oldcount || range_free(&s.g,map,f.first+oldcount,count-oldcount)))
-        target=f.first;
-    else target=find_run(&s.g,map,s.g.data,count);
-    s.h.release(s.h.context,map);
-    if(!target)return IFS_FS_NO_SPACE;
+    if((!p&&n&&!zeros)||at>UINT32_MAX-n)return IFS_FS_INVALID;
+    uint32_t end=(uint32_t)(at+n),size=0,count=0,target=0,allocated=0;
+    for(unsigned attempt=0;;++attempt){
+        /* Compaction can relocate the file, so reload its actual inode. */
+        rc=node_read(&s.h,&s.g,inode,&f,j.old_inode);if(rc!=IFS_FS_OK)return rc;
+        if(f.type!=1u)return IFS_FS_INVALID;
+        if(!n)return IFS_FS_OK;
+        size=end>f.size?end:f.size;count=(size-1u)/B+1u;
+        uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
+        uint32_t oldcount=blocks(&f);
+        int extend=f.first&&(count<=oldcount||
+            range_free(&s.g,map,f.first+oldcount,count-oldcount));
+        if(at>=f.size&&extend)target=f.first;
+        else target=find_run(&s.g,map,s.g.data,count);
+        /* A full or fragmented volume must still permit an overwrite
+         * of existing native blocks, and adjacent native growth. */
+        if(!target&&extend)target=f.first;
+        s.h.release(s.h.context,map);
+        if(target){allocated=target==f.first&&oldcount>count?oldcount:count;break;}
+        if(attempt||s.free_blocks+(uint64_t)oldcount<count)return IFS_FS_NO_SPACE;
+        rc=compact_now(v);if(rc!=IFS_FS_OK)return rc;
+    }
     if((uint64_t)target*B+size-1u>UINT32_MAX)return IFS_FS_NO_SPACE;
     if(f.first && target!=f.first){rc=copy_payload(&f,target);if(rc!=IFS_FS_OK)return rc;}
     if(at>f.size) {
@@ -892,7 +924,7 @@ static int write_inode(void *v,uint32_t inode,uint64_t at,const void *p,
     }
     if(rc!=IFS_FS_OK)return rc;
     rc=barrier(&s.h);if(rc!=IFS_FS_OK)return rc;
-    j.inode=f.ino;copy(j.new_inode,j.old_inode,I);new_extent(j.new_inode,target,size);
+    j.inode=f.ino;copy(j.new_inode,j.old_inode,I);set_extent(j.new_inode,target,size,allocated);
     return commit(&j);
 }
 static int write_impl(void *v,const char *path,uint64_t at,const void *p,

@@ -1,10 +1,11 @@
 # Filesystem-BFS
 
-Native SCO/UnixWare Boot File System Common V2 provider (not BeFS). The current source declares hosted and freestanding profiles and implements native file, handle, metadata, volume, allocation, formatting and defragmentation operations. Clean original BFS media remain writable without converting their reserved superblock bytes: transactions use the provider record when present or a temporary redo record in proven-free space. Every mutation requires an exclusive durable host. Exact-source test and release evidence remain separate from source claims.
+Native SCO/UnixWare Boot File System Common V2 provider (not BeFS). The current source declares hosted and freestanding profiles and implements native file, handle, metadata, volume, allocation, formatting and defragmentation operations. Only native BFS structures are written. Ordinary metadata uses synchronous ordered writes and original compaction uses the four native recovery words; no private journal or migration code exists. Foreign padding remains opaque. Every mutation requires an exclusive durable host. Exact-source test and release evidence remain separate from source claims.
 
 ## Documentation
 
 - [Engineering manual (PDF)](docs/BFS.pdf)
+- [Native format and interoperability](docs/NATIVE-COMPATIBILITY.md)
 - [Technical reference (Markdown)](docs/BFS-TECHNICAL-REFERENCE.md)
 - [PDF stream source](docs/BFS.pdfstreams) (plain text, not Apple Pages)
 - [Original native design and historical migration requirements](native/filesystems/bfs/DESIGN.md)

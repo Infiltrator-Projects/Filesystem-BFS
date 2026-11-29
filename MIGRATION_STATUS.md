@@ -2,7 +2,7 @@
 
 ## Current source evidence
 
-Implementation baseline `1202d250b6fa071c812be67305bac30b10cafb40` provides the native Common V2 CORE, HANDLES, METADATA, VOLUME, ALLOCATION, DEFRAG and FORMAT_PROFILE groups. It supports multiple mounted volumes; canonical file and directory handles; file creation, hard links, renames, deletion, offset I/O and resizing; native timestamps, mode, owner and group; volume labels, resizing, checking, transaction repair, trim and sync; formatting; allocation reporting; and recoverable relocation/compaction. Mutations on original BFS media preserve opaque reserved bytes by placing a temporary redo record in proven-free space. Implementation is complete; testing and release qualification remain pending. See [technical reference](docs/BFS-TECHNICAL-REFERENCE.md).
+The current native source provides the native Common V2 CORE, HANDLES, METADATA, VOLUME, ALLOCATION, DEFRAG and FORMAT_PROFILE groups. It supports multiple mounted volumes; canonical file and directory handles; file creation, hard links, renames, deletion, offset I/O and resizing; native timestamps, mode, owner and group; volume labels, resizing, checking, transaction repair, trim and sync; formatting; allocation reporting; and recoverable relocation/compaction. Mutations use native records only and preserve opaque reserved bytes. Native interrupted compaction recovery, automatic compaction and an independent bidirectional Linux interoperability gate supersede the previous proprietary journal design. Original UnixWare runtime qualification is outstanding. See [technical reference](docs/BFS-TECHNICAL-REFERENCE.md).
 
 ## Historical migration plan (preserved)
 

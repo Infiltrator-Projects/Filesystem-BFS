@@ -1,10 +1,10 @@
 # BFS: technical reference
 
-Source implementation baseline: `1202d250b6fa071c812be67305bac30b10cafb40`.
+Current native format profile; see [native compatibility](NATIVE-COMPATIBILITY.md) for exact-source acceptance boundaries.
 
 ## Historical scope and design rationale
 
-The SCO/UnixWare Boot File System is a small, flat, contiguous-allocation disk filesystem for boot material. It is unrelated to the BeOS filesystem. Avoiding indirect blocks simplifies boot-time loading and reduces metadata traversal. The cost is constrained namespace capacity and external fragmentation: a large allocation may fail even when enough total free blocks exist. Internal file fragmentation is not an ordinary valid BFS state; relocation and compaction move whole files without breaking contiguity. Original media should be distinguished from the Infiltrator-specific journalled profile described later.
+The SCO/UnixWare Boot File System is a small, flat, contiguous-allocation disk filesystem for boot material. It is unrelated to the BeOS filesystem. Avoiding indirect blocks simplifies boot-time loading and reduces metadata traversal. The cost is constrained namespace capacity and external fragmentation: a large allocation may fail even when enough total free blocks exist. Internal file fragmentation is not an ordinary valid BFS state; relocation and compaction move whole files without breaking contiguity. The provider does not define a separate filesystem format.
 
 ## Physical layout and volume bounds
 
@@ -32,7 +32,7 @@ There is no independent original persistent free-block bitmap. Enumerate allocat
 
 ## Original mutation and relocation model
 
-Creation needs an unused inode and an unused directory slot. A zero-length file need not own blocks. Append can extend in place only if the succeeding blocks are free and representable. Otherwise allocate a contiguous destination, copy the existing payload, append, and update the inode's range and final byte; release the old range only after durable metadata publication. Deletion retires directory references before reclaiming storage; link counts and free-slot reuse must stay consistent. Historical relocation indicators are not a general-purpose write-ahead journal. Do not assume the Infiltrator journal below is part of SCO's original format or that original tools preserve it.
+Creation needs an unused inode and an unused directory slot. A zero-length file need not own blocks. Append can extend in place only if the succeeding blocks are free and representable. Otherwise allocate a contiguous destination, copy the existing payload, append, and update the inode's range and final byte; release the old range only after durable metadata publication. Deletion retires directory references before reclaiming storage; link counts and free-slot reuse must stay consistent. Historical relocation indicators are not a general-purpose write-ahead journal. No private journal is written.
 
 ## Infiltrator BFS: current source profile
 
@@ -40,15 +40,15 @@ The provider exposes Common V2 CORE probe, mount, unmount, stat, directory enume
 
 ## Infiltrator BFS: native formatter
 
-The current formatter uses 512 inode slots, a 16-block root extent and one mandatory additional data block. It reserves blocks 0 through 64 for metadata, then root blocks 65 through 80. Minimum volume size is 82*512 = 41984 bytes; recommended 2 MiB; maximum 4294967296 bytes (4 GiB). Label length is at most six bytes. It first invalidates the superblock, initializes inode and root regions, flushes, then publishes valid geometry and clean journal. The root contains dot and dot-dot. Unallocated payload need not be erased by a filesystem format; secure erasure is a separate operation. The exact native profile should be negotiated through Common V2 rather than hardcoded in a consumer.
+The current formatter uses 512 inode slots, a 16-block allocated root extent with initially 32 visible bytes. It reserves blocks 0 through 64 for metadata, then root blocks 65 through 80. Minimum volume size is 97*512 = 49664 bytes; recommended 2 MiB; maximum 128 MiB (documented UnixWare limit). Label length is at most six bytes. It first invalidates the superblock, initializes inode and root regions, flushes, then publishes valid geometry and four clean native sanity words. The root contains dot and dot-dot. Unallocated payload need not be erased by a filesystem format; secure erasure is a separate operation. The exact native profile should be negotiated through Common V2 rather than hardcoded in a consumer.
 
-## Infiltrator BFS: redo intent record
+## Native metadata publication and recovery
 
-The provider redo payload is 224 bytes. Relative fields are: signature IFSBFS2 plus NUL at 0; data start block at 8; total blocks at 12; pending state at 16; inode number at 20; directory slot at 24; old inode at 28 (64 bytes); new inode at 92 (64); old directory entry at 156 (16); new entry at 172 (16); payload digest at 188 (8); operation kind at 196; old and new eight-byte superblock values at 200 and 208; and record checksum at 220. Kind zero is an inode/directory transaction, kind one changes the six-byte label, and kind two changes volume geometry. All numeric fields are little-endian and replay validates geometry, checksum and current old-or-new state. Provider-formatted media store the record at superblock offset 64. On clean foreign media the provider writes a temporary record to a proven-free data block and places only a recoverable locator in native relocation words; opaque reserved superblock padding is never overwritten. This is an Infiltrator recovery extension, not a normative UnixWare journal.
+The four standard sanity words are reserved for downward compaction only. All other changes use synchronous native inode, directory and superblock writes. Data is flushed before publishing its new inode. Increases in link counts precede new references; removed references precede link-count decreases. A writable mount can reconcile exactly one excess link or orphan only after validating all namespace and extent ownership. Arbitrary damage is rejected. No private record is stored anywhere on disk. Original UnixWare fsck does not promise general link-count reconciliation.
 
 ## Infiltrator BFS: durability and compaction
 
-The implementation copies and flushes destination extents before committing the metadata intent; a pending record is replayed only on a writable durable host after validation. Its payload digest uses a 64-bit FNV-1a-style hash, not a cryptographic integrity guarantee. The planner orders every nonempty native extent, including a displaced root directory, by physical start; simulates exact ownership; preserves valid preallocation; and compacts without breaking contiguity. Overlapping destinations require safe staging. Growth policy 10 leaves ceil(blocks/10) adjacent free blocks, verified after execution; this is free-space layout, not file ownership or a persistent reservation promise. Execute rechecks source and destination, copies and reads back the complete allocation, flushes, commits the inode, and records movement. Verify checks final range, size, allocation and intended free reservation; independent payload comparisons remain part of later qualification.
+The planner orders extents and verifies their actual ownership. Downward compaction uses the original sanity words and gap-sized transfer chunks so the last recorded source remains readable after interruption; the final inode and clean words are published synchronously. Upward relocation copies to free space and verifies bytes before publishing its inode. Automatic compaction retries fragmented-space allocation and implements the original large-delete/small-final-file heuristic. Growth policy 10 leaves adjacent free blocks, not a private on-media reservation. Existing files may be overwritten in place if a spare copy extent is unavailable; multi-sector in-place overwrite is not power-loss atomic.
 
 ## Implementation and qualification boundary
 
@@ -56,7 +56,7 @@ Common V2 is the independent provider's sole public interface: https://github.co
 
 ## Interoperability and engineering acceptance
 
-Original source references: Linux BFS disk layout https://codebrowser.dev/linux/linux/include/uapi/linux/bfs_fs.h.html ; independent reader https://github.com/torvalds/linux/tree/v6.12/fs/bfs ; util-linux mkfs.bfs. Test independently created foreign images, empty and full-width names, final 32-bit byte boundary, partial inode table, overlapping files, invalid root aliases, orphaned inodes, dirty foreign relocation state, fragmented free space, growth with and without adjacent capacity, exhausted inode and directory slots, stale plans, cancellation and every redo interruption. Compare payload bytes and raw-image hashes, exercise the temporary external redo path, and prove that foreign reserved padding is unchanged. Project workflow builds portable and native provider and packages preview/Filesystem-BFS.pdf; exact release and boot qualification must be checked separately.
+Original source references: Linux BFS disk layout https://codebrowser.dev/linux/linux/include/uapi/linux/bfs_fs.h.html ; independent reader https://github.com/torvalds/linux/tree/v6.12/fs/bfs ; util-linux mkfs.bfs. Test independently created foreign images, empty and full-width names, final 32-bit byte boundary, partial inode table, overlapping files, invalid root aliases, orphaned inodes, dirty foreign relocation state, fragmented free space, growth with and without adjacent capacity, exhausted inode and directory slots, stale plans, cancellation and every native recovery interruption. Compare payload bytes and raw-image hashes and prove that foreign reserved padding is unchanged. Project workflow builds portable and native provider and packages preview/Filesystem-BFS.pdf; exact release and boot qualification must be checked separately.
 
 Include relocation of the final allocated extent in those tests. The central historical BFS.so reader/overwrite source and Linux run 39921073843 are provenance only, not independent provider qualification.
 

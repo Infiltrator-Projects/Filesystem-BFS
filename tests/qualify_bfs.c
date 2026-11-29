@@ -418,6 +418,48 @@ static void image_exchange(int argc,char **argv)
     printf("PASS: native image exchange %s %s\n",op,image);
 }
 
+
+/* Native allocation must succeed when free blocks exist only in smaller
+ * holes, and native overwrite must work without a spare copy extent. */
+static void automatic_compaction(void)
+{
+    Disk *d=&disks[0];static unsigned char payload[700*B],got[700*B];
+    fresh(d,B,"AUTO");IfsFsHostRuntimeV2 h=host(d);void *v=mount(&h);
+    for(unsigned i=0;i<8;i++){
+        char path[16];name(path,i);memset(payload,(int)(i+1),450*B);
+        assert(core->create(v,path,1)==0&&core->write(v,path,0,payload,450*B)==0);
+    }
+    for(unsigned i=1;i<=5;i+=2){char path[16];name(path,i);assert(core->remove(v,path)==0);}
+    memset(payload,0x9a,sizeof payload);
+    assert(core->create(v,"/BIG",1)==0&&core->write(v,"/BIG",0,payload,sizeof payload)==0);
+    assert(core->read(v,"/BIG",0,got,sizeof got)==0&&!memcmp(payload,got,sizeof got));
+    for(unsigned i=0;i<8;i++){
+        if(i==1||i==3||i==5)continue;
+        char path[16];name(path,i);assert(core->read(v,path,0,got,450*B)==0);
+        for(unsigned j=0;j<450*B;j++)assert(got[j]==i+1);
+    }
+    oracle(d,v);assert(core->unmount(v)==0);
+    fresh(d,B,"DELETE");h=host(d);v=mount(&h);
+    assert(core->create(v,"/LARGE",1)==0&&core->truncate(v,"/LARGE",500*B)==0);
+    memset(payload,0x66,10*B);
+    assert(core->create(v,"/SMALL",1)==0&&core->write(v,"/SMALL",0,payload,10*B)==0);
+    IfsFsExtentV2 large={0},small={0};uint32_t n=0;
+    assert(defrag->map(v,"/LARGE",0,&large,1,&n)==0&&n==1);
+    assert(core->remove(v,"/LARGE")==0);
+    assert(defrag->map(v,"/SMALL",0,&small,1,&n)==0&&n==1&&large.physical_offset==small.physical_offset);
+    assert(core->read(v,"/SMALL",0,got,10*B)==0&&!memcmp(payload,got,10*B));
+    oracle(d,v);assert(core->unmount(v)==0);
+    fresh(d,B,"FULL");h=host(d);v=mount(&h);
+    IfsFsVolumeInfoV2 info={.structure_bytes=sizeof info};assert(vol->query(v,&info)==0);
+    assert(core->create(v,"/FULL",1)==0&&core->truncate(v,"/FULL",info.free_bytes)==0);
+    assert(vol->query(v,&info)==0&&!info.free_bytes);
+    memset(payload,0x3b,700);
+    assert(core->write(v,"/FULL",17,payload,700)==0);
+    assert(core->read(v,"/FULL",17,got,700)==0&&!memcmp(payload,got,700));
+    oracle(d,v);assert(core->unmount(v)==0);
+    puts("PASS: automatic fragmented-space compaction, native deletion heuristic, full-volume overwrite");
+}
+
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IONBF,0);assert(argc==2||(argc>=5&&!strcmp(argv[2],"--image")));void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
@@ -436,6 +478,6 @@ int main(int argc,char **argv)
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
     if(argc!=2){image_exchange(argc,argv);assert(dlclose(lib)==0);return 0;}
     puts("PASS: canonical V2 ABI discovery");
-    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();
+    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
 }
