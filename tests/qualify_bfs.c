@@ -380,9 +380,47 @@ static void foreign_padding(void)
     puts("PASS: opaque foreign superblock padding preserved across all mutations");
 }
 
+
+/* Test-only file-image exchange utility. All filesystem operations go
+ * through Common V2; Linux independently reads/writes the resulting image. */
+static void image_exchange(int argc,char **argv)
+{
+    assert(argc==5||argc==7);Disk *d=&disks[0];memset(d,0,sizeof *d);d->sector=B;
+    const char *image=argv[3],*op=argv[4];FILE *fp=fopen(image,"rb");assert(fp);
+    assert(fread(d->image,1,SIZE,fp)==SIZE&&fgetc(fp)==EOF);assert(fclose(fp)==0);
+    memcpy(d->durable,d->image,SIZE);IfsFsHostRuntimeV2 h=host(d);
+    if(!strcmp(op,"format")){
+        assert(argc==5);assert(vol->format(&h,1,"NATIVE",0)==0);
+    }else{
+        void *v=mount(&h);
+        if(!strcmp(op,"put")){
+            assert(argc==7);unsigned char data[65536];fp=fopen(argv[6],"rb");assert(fp);
+            size_t n=fread(data,1,sizeof data,fp);assert(!ferror(fp)&&fgetc(fp)==EOF);assert(fclose(fp)==0);
+            uint64_t len=0;int rc=stat_size(v,argv[5],&len);
+            if(rc==IFS_FS_NOT_FOUND)assert(core->create(v,argv[5],1)==0);
+            else assert(rc==0);
+            assert(core->truncate(v,argv[5],0)==0);
+            if(n)assert(core->write(v,argv[5],0,data,(uint32_t)n)==0);
+        }else if(!strcmp(op,"get")){
+            assert(argc==7);uint64_t n=0;unsigned char data[65536];
+            assert(stat_size(v,argv[5],&n)==0&&n<=sizeof data);
+            if(n)assert(core->read(v,argv[5],0,data,(uint32_t)n)==0);
+            fp=fopen(argv[6],"wb");assert(fp&&fwrite(data,1,(size_t)n,fp)==n&&fclose(fp)==0);
+        }else if(!strcmp(op,"check")){
+            assert(argc==5);uint64_t errors=0;assert(vol->check(v,0,&errors)==0&&!errors);
+        }else assert(0);
+        assert(core->unmount(v)==0);
+    }
+    for(unsigned i=12;i<=24;i+=4)assert(u32(d->image+i)==UINT32_MAX);
+    if(strcmp(op,"get")&&strcmp(op,"check")){
+        fp=fopen(image,"wb");assert(fp&&fwrite(d->image,1,SIZE,fp)==SIZE&&fclose(fp)==0);
+    }
+    printf("PASS: native image exchange %s %s\n",op,image);
+}
+
 int main(int argc,char **argv)
 {
-    setvbuf(stdout,NULL,_IONBF,0);assert(argc==2);void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
+    setvbuf(stdout,NULL,_IONBF,0);assert(argc==2||(argc>=5&&!strcmp(argv[2],"--image")));void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
     if(!lib){fprintf(stderr,"%s\n",dlerror());return 1;}
     const IfsFsModuleApiV2 *(*entry)(void)=NULL;void *sym=dlsym(lib,IFS_FS_COMMON_EXPORT_V2);
     assert(sym);memcpy(&entry,&sym,sizeof entry);const IfsFsModuleApiV2 *api=entry();
@@ -396,6 +434,7 @@ int main(int argc,char **argv)
     profiles=(const void*)api->query_group(IFS_FS_GROUP_FORMAT_PROFILE,2,2);
     assert(core&&vol&&handles&&meta&&allocation&&defrag&&profiles);
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
+    if(argc!=2){image_exchange(argc,argv);assert(dlclose(lib)==0);return 0;}
     puts("PASS: canonical V2 ABI discovery");
     sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
