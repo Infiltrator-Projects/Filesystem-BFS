@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stdatomic.h>
 
 #define B 512u
 #define SIZE (2u*1024u*1024u)
@@ -150,13 +153,13 @@ static void compare(void *v,unsigned d)
         if(len){assert(core->read(v,path,0,got,(uint32_t)len)==IFS_FS_OK);assert(!memcmp(got,m->bytes,len));}
     }
 }
-static void sessions(void)
+static void sessions_run(unsigned steps,uint32_t seed)
 {
     IfsFsHostRuntimeV2 h[2];void *v[2];memset(model,0,sizeof model);
     for(unsigned i=0;i<2;i++){fresh(&disks[i],i?4096:B,i?"SECOND":"FIRST");h[i]=host(&disks[i]);v[i]=mount(&h[i]);}
     assert(v[0]!=v[1]);
-    uint32_t seed=0x85a31d47u;unsigned char payload[1024];
-    for(unsigned step=0;step<2000;step++){
+    unsigned char payload[1024];
+    for(unsigned step=0;step<steps;step++){
         unsigned d=rnd(&seed)%2,i=rnd(&seed)%NF,op=rnd(&seed)%5;Model *m=&model[d][i];
         char path[16];name(path,i);
         if(!m->present){assert(core->create(v[d],path,IFS_FS_ENTRY_FILE)==IFS_FS_OK);m->present=1;}
@@ -179,7 +182,7 @@ static void sessions(void)
     for(unsigned i=0;i<2;i++){
         compare(v[i],i);oracle(&disks[i],v[i]);assert(core->unmount(v[i])==IFS_FS_OK);
     }
-    puts("PASS: 2000 deterministic operations, 512/4096-byte sectors, two isolated mounts, raw allocation and byte-model oracle");
+    printf("PASS: %u deterministic operations, 512/4096-byte sectors, two isolated mounts, raw allocation and byte-model oracle\n",steps);
 }
 static void handles_and_metadata(void)
 {
@@ -721,9 +724,183 @@ static void inode_and_append(void)
     puts("PASS: native inode counts, serialized append and deferred-reclamation accounting");
 }
 
+
+/* The simplification must reduce actual resource use, not just the source
+ * count. Track only this host's allocations; the original qualification
+ * still uses its unmodified independent disk and byte-model oracles. */
+static size_t allocation_peak;
+static unsigned allocation_calls;
+static void *tracked_allocate(void *ctx,size_t n)
+{
+    (void)ctx;++allocation_calls;
+    if(n>allocation_peak)allocation_peak=n;
+    return malloc(n);
+}
+static void simplification_resources(void)
+{
+    Disk *d=&disks[0];fresh(d,B,"SIMPLE");IfsFsHostRuntimeV2 h=host(d);
+    h.allocate=tracked_allocate;
+    IfsFsFormatRequestV2 req={.structure_bytes=sizeof req,.variant=1,.inode_count=512,.label="SIMPLE"};
+    assert(options->format_options(&h,&req)==0);
+    void *v=mount(&h);
+    for(unsigned i=0;i<65;i++){
+        char path[16];name(path,i);assert(core->create(v,path,1)==0);
+    }
+    assert(core->remove(v,"/F05")==0&&core->remove(v,"/F33")==0);
+    assert(core->truncate(v,"/F06",1024)==0&&core->truncate(v,"/F64",1536)==0);
+    unsigned reads=d->reads;uint64_t size=0;
+    assert(stat_size(v,"/F64",&size)==0&&size==1536);
+    unsigned lookup_reads=d->reads-reads;
+    /* 67 visible slots occupy three 512-byte directory blocks, plus the
+     * requested inode. Do not regress to one host read per slot. */
+    assert(lookup_reads<=4);
+    void *dir=NULL;assert(handles->open_dir(v,"/",&dir)==0);
+    char indexed[16],streamed[16];
+    IfsFsEntryV2 a={.structure_bytes=sizeof a,.name=indexed,.name_capacity=sizeof indexed};
+    IfsFsEntryV2 z={.structure_bytes=sizeof z,.name=streamed,.name_capacity=sizeof streamed};
+    for(unsigned i=0;i<63;i++){
+        assert(core->directory_entry(v,"/",i,&a)==0);
+        assert(handles->next_dir(v,dir,&z)==0&&!strcmp(indexed,streamed)&&a.size_bytes==z.size_bytes);
+    }
+    assert(core->directory_entry(v,"/",63,&a)==IFS_FS_END);
+    assert(handles->next_dir(v,dir,&z)==IFS_FS_END&&handles->close_dir(v,dir)==0);
+    IfsFsAllocationRangeV2 page[3];uint32_t count=0;
+    reads=d->reads;allocation_calls=0;
+    for(unsigned i=0;i<100;i++)assert(allocation->map(v,0,page,3,&count)==0&&count);
+    assert(d->reads==reads&&!allocation_calls);
+    allocation_peak=0;void *plan=NULL;uint64_t moved=0;
+    assert(defrag->plan(v,"/",0,&plan)==0);
+    size_t peak=allocation_peak;
+    /* Old plan allocated 26,692 bytes alone. No allocation in this plan
+     * construction should need even 16 KiB after consolidation. */
+    assert(peak<16384u);
+    assert(defrag->execute(v,plan,&moved)==0&&defrag->verify(v,plan)==0);
+    defrag->release_plan(v,plan);oracle(d,v);assert(core->unmount(v)==0);
+    /* Nonexclusive readers must still scan media, not borrow another
+     * session's bitmap or hold an invalid pointer across an operation. */
+    h.capabilities=IFS_FS_HOST_READ_ONLY;h.write_at=NULL;h.flush=NULL;
+    v=mount(&h);reads=d->reads;allocation_calls=0;
+    assert(allocation->map(v,0,page,3,&count)==0&&count);
+    assert(d->reads>reads&&allocation_calls);
+    oracle(d,v);assert(core->unmount(v)==0);
+    printf("PASS: consolidated directory walk %u host reads, zero-allocation cached queries, largest planning allocation %zu bytes\n",lookup_reads,peak);
+}
+
+
+/* Test real overlapping callers. The provider contract permits BUSY on
+ * contention: retry only that status, never a failed write or corruption.
+ * Each worker owns its private pathname; all four workers on each volume
+ * also append to one common file through independent open handles. */
+#define THREADS 8u
+#define RECORD_BYTES 16u
+#define APPEND_INTERVAL 16u
+typedef struct {
+    unsigned id,cycles;
+    void *volume;
+    atomic_uint *ready,*go;
+    uint64_t *offsets;
+    unsigned busy;
+} Worker;
+#define RETRY(worker,expression) do { \
+    int retry_rc;unsigned tries=0; \
+    while((retry_rc=(expression))==IFS_FS_BUSY){ \
+        ++(worker)->busy;assert(++tries<1000000u);sched_yield(); \
+    } \
+    assert(retry_rc==IFS_FS_OK); \
+} while(0)
+static void record_bytes(unsigned char record[RECORD_BYTES],unsigned worker,unsigned sequence)
+{
+    p32(record,worker);p32(record+4,sequence);
+    p32(record+8,UINT32_C(0xace5b123)^worker);
+    p32(record+12,UINT32_C(0x389ae167)^sequence);
+}
+static void *concurrent_worker(void *opaque)
+{
+    Worker *w=opaque;char path[16];snprintf(path,sizeof path,"/T%02u",w->id);
+    atomic_fetch_add_explicit(w->ready,1u,memory_order_release);
+    while(!atomic_load_explicit(w->go,memory_order_acquire))sched_yield();
+    RETRY(w,core->create(w->volume,path,IFS_FS_ENTRY_FILE));
+    void *shared=NULL;
+    RETRY(w,handles->open(w->volume,"/SHARED",IFS_FS_OPEN_WRITE,&shared));
+    unsigned char expected[1024]={0},actual[1024],payload[64],record[RECORD_BYTES];
+    uint32_t seed=UINT32_C(0x9184aa37)^(w->id+1u),length=0;
+    unsigned records=0;
+    for(unsigned k=0;k<w->cycles;k++){
+        if(k%8u==0){
+            uint32_t next=rnd(&seed)%sizeof expected;
+            RETRY(w,core->truncate(w->volume,path,next));
+            if(next>length)memset(expected+length,0,next-length);
+            length=next;
+        }else{
+            uint32_t off=rnd(&seed)%(sizeof expected-sizeof payload+1u);
+            for(unsigned j=0;j<sizeof payload;j++)payload[j]=(unsigned char)rnd(&seed);
+            RETRY(w,core->write(w->volume,path,off,payload,sizeof payload));
+            if(off>length)memset(expected+length,0,off-length);
+            memcpy(expected+off,payload,sizeof payload);
+            if(off+sizeof payload>length)length=off+sizeof payload;
+        }
+        RETRY(w,core->read(w->volume,path,0,actual,length));
+        assert(!memcmp(expected,actual,length));
+        if(k%APPEND_INTERVAL==0){
+            record_bytes(record,w->id,records);
+            uint64_t offset=0;uint32_t written=0;
+            RETRY(w,append_ops->append(w->volume,shared,record,sizeof record,&offset,&written));
+            assert(written==sizeof record&&!(offset%sizeof record));
+            w->offsets[records++]=offset;
+        }
+    }
+    RETRY(w,handles->close(w->volume,shared));
+    return NULL;
+}
+static void concurrency(unsigned cycles)
+{
+    IfsFsHostRuntimeV2 h[2];void *v[2];pthread_t threads[THREADS];Worker workers[THREADS];
+    atomic_uint ready=0,go=0;
+    unsigned records=(cycles+APPEND_INTERVAL-1u)/APPEND_INTERVAL;
+    unsigned per_volume=THREADS/2u*records;
+    for(unsigned k=0;k<2;k++){
+        fresh(&disks[k],k?4096:B,k?"CONC2":"CONC1");
+        h[k]=host(&disks[k]);v[k]=mount(&h[k]);
+        assert(core->create(v[k],"/SHARED",IFS_FS_ENTRY_FILE)==0);
+    }
+    for(unsigned i=0;i<THREADS;i++){
+        workers[i]=(Worker){.id=i,.cycles=cycles,.volume=v[i%2u],.ready=&ready,.go=&go,
+            .offsets=calloc(records,sizeof(uint64_t))};
+        assert(workers[i].offsets);
+        assert(!pthread_create(&threads[i],NULL,concurrent_worker,&workers[i]));
+    }
+    while(atomic_load_explicit(&ready,memory_order_acquire)!=THREADS)sched_yield();
+    atomic_store_explicit(&go,1u,memory_order_release);
+    uint64_t busy=0;
+    for(unsigned i=0;i<THREADS;i++){assert(!pthread_join(threads[i],NULL));busy+=workers[i].busy;}
+    for(unsigned k=0;k<2;k++){
+        unsigned char *data=malloc((size_t)per_volume*RECORD_BYTES),*seen=calloc(per_volume,1);
+        assert(data&&seen);uint64_t length=0;
+        assert(stat_size(v[k],"/SHARED",&length)==0&&length==(uint64_t)per_volume*RECORD_BYTES);
+        assert(core->read(v[k],"/SHARED",0,data,(uint32_t)length)==0);
+        for(unsigned i=k;i<THREADS;i+=2u){
+            for(unsigned j=0;j<records;j++){
+                uint64_t offset=workers[i].offsets[j],slot=offset/RECORD_BYTES;
+                unsigned char expected[RECORD_BYTES];record_bytes(expected,i,j);
+                assert(slot<per_volume&&!seen[slot]);seen[slot]=1;
+                assert(!memcmp(data+offset,expected,RECORD_BYTES));
+            }
+            free(workers[i].offsets);
+        }
+        for(unsigned j=0;j<per_volume;j++)assert(seen[j]);
+        free(data);free(seen);oracle(&disks[k],v[k]);
+        uint64_t errors=0;assert(vol->check(v[k],0,&errors)==0&&!errors);
+        assert(core->unmount(v[k])==0);v[k]=mount(&h[k]);
+        oracle(&disks[k],v[k]);assert(core->unmount(v[k])==0);
+    }
+    printf("PASS: %u threads, %u mutation/read cycles, %u unique serialized append records, %llu BUSY retries, two volumes and independent media validation\n",
+        THREADS,THREADS*cycles,THREADS*records,(unsigned long long)busy);
+}
+#undef RETRY
+
 int main(int argc,char **argv)
 {
-    setvbuf(stdout,NULL,_IONBF,0);assert(argc==2||(argc>=5&&!strcmp(argv[2],"--image")));void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
+    setvbuf(stdout,NULL,_IONBF,0);assert(argc==2||(argc>=5&&!strcmp(argv[2],"--image"))||(argc==3&&(!strcmp(argv[2],"--stress")||!strcmp(argv[2],"--concurrent"))));void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
     if(!lib){fprintf(stderr,"%s\n",dlerror());return 1;}
     const IfsFsModuleApiV2 *(*entry)(void)=NULL;void *sym=dlsym(lib,IFS_FS_COMMON_EXPORT_V2);
     assert(sym);memcpy(&entry,&sym,sizeof entry);const IfsFsModuleApiV2 *api=entry();
@@ -739,8 +916,16 @@ int main(int argc,char **argv)
     inodes=ifs_fs_volume_inodes_v2(api);append_ops=ifs_fs_handle_append_v2(api);assert(inodes&&append_ops);
     assert(core&&vol&&handles&&meta&&allocation&&defrag&&profiles&&options&&names);
     assert(core->header.capabilities==IFS_FS_CORE_ALL&&handles->header.capabilities==IFS_FS_HANDLE_ALL&&defrag->header.capabilities==IFS_FS_DEFRAG_ALL);
+    if(argc==3){
+        if(!strcmp(argv[2],"--stress")){
+            const uint32_t seeds[]={0x85a31d47u,0x3918f241u,0x71cfbd29u,0xa91c8517u};
+            for(unsigned i=0;i<4;i++)sessions_run(50000u,seeds[i]);
+            puts("PASS: 200000 deterministic operations across four seeds");
+        }else concurrency(2000u);
+        assert(dlclose(lib)==0);return 0;
+    }
     if(argc!=2){image_exchange(argc,argv);assert(dlclose(lib)==0);return 0;}
     puts("PASS: canonical V2 ABI discovery");
-    sessions();handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();native_names_and_replace();growth_intelligence();cached_accounting();inode_and_append();
+    sessions_run(2000u,0x85a31d47u);handles_and_metadata();crashes();corruption_and_access();native_compaction();foreign_padding();automatic_compaction();timestamps_and_orphans();format_options_and_limits();native_names_and_replace();growth_intelligence();cached_accounting();inode_and_append();simplification_resources();
     assert(dlclose(lib)==0);puts("PASS: independent BFS qualification");return 0;
 }
