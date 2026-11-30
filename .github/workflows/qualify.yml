@@ -72,9 +72,10 @@ jobs:
           chmod +x "$run"
           "$run" --profile aggressive --build-only --output /tmp/bfs-native
           test -s "/tmp/bfs-native/infiltrator-filesystem-bfs_${version}_amd64.deb"
+          bash scripts/normalize-v1-release.sh
           if gh release view "v$version" >/dev/null 2>&1; then
             echo "Release exists; immutable assets retained."
             exit 0
           fi
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "BFS v$version" --notes "Stable native Common V2 BFS implementation; original UnixWare runtime, physical endurance and UEFI execution remain separate qualification. Native format compatibility, independent Linux read/write exchange, original compaction recovery, configurable formatting, deferred unlink, capacity qualification, native two-stage growth, inode accounting, serialized append and efficient allocation caching." dist/*.deb "$run"
+          gh release create "v$version" --latest --target "$GITHUB_SHA" --title "BFS v$version" --notes "Stable native Common V2 BFS implementation; original UnixWare runtime, physical endurance and UEFI execution remain separate qualification. Native format compatibility, independent Linux read/write exchange, original compaction recovery, configurable formatting, deferred unlink, capacity qualification, native two-stage growth, inode accounting, serialized append and efficient allocation caching." dist/*.deb "$run"

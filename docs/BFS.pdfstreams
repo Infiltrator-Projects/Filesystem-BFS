@@ -2,7 +2,7 @@
 1 1 1 rg BT /F2 10 Tf 43 811 Td (INFILTRATOR / FILESYSTEM ENGINEERING) Tj ET
 1 1 1 rg BT /F2 22 Tf 43 784 Td (BFS - technical reference) Tj ET
 0.08 0.14 0.20 rg BT /F2 18 Tf 43 736 Td (Contents) Tj ET
-0.08 0.14 0.20 rg BT /F1 10 Tf 43 712 Td (Native format and implementation reference - v1.1.0) Tj ET
+0.08 0.14 0.20 rg BT /F1 10 Tf 43 712 Td (Native format and implementation reference - v1.0.0) Tj ET
 0.08 0.14 0.20 rg BT /F1 10 Tf 43 686 Td (1. Historical scope and design rationale) Tj ET
 0.08 0.14 0.20 rg BT /F1 10 Tf 528 686 Td (2) Tj ET
 0.08 0.14 0.20 rg BT /F1 10 Tf 43 665 Td (2. Physical layout and volume bounds) Tj ET
@@ -35,7 +35,7 @@
 0.08 0.14 0.20 rg BT /F1 10 Tf 528 392 Td (16) Tj ET
 0.08 0.14 0.20 rg BT /F1 10 Tf 43 371 Td (16. Allocation intelligence and in-memory accounting) Tj ET
 0.08 0.14 0.20 rg BT /F1 10 Tf 528 371 Td (17) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 1 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 1 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -49,7 +49,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (total free blocks exist. Internal file fragmentation is not an ordinary valid BFS state;) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (relocation and compaction move whole files without breaking contiguity. The provider does) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (not define a separate filesystem format.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 2 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 2 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -65,7 +65,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (and root directory are valid. A host transfer unit may differ from the 512-byte on-disk) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (unit: canonical Common V2 bounded byte I/O performs the necessary read-modify-write on a) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (larger logical host sector while exclusive ownership and durable flush remain mandatory.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 3 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 3 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -81,7 +81,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (slots+1. The independent implementation permits a partial inode-table block and rounds the) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (data start up for block allocation; check exact profile before writing. Preserve reserved) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (bytes on foreign media.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 4 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 4 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -95,7 +95,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (inode number must agree with its table slot. Root type is directory \(2\), regular files use) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (type 1. Slot zero values mark unused entries. The offset of inode i is 512+64*\(i-2\). A zero) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (start block identifies an empty file; the root cannot be empty.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 5 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 5 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -111,7 +111,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (not file content. All arithmetic involving L+1 must use at least 64 bits because the end) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (field can be 0xffffffff. Validate the entire inode and extent before reading even a single) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (byte.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 6 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 6 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -127,7 +127,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (are outside BFS's normal namespace. Do not treat names with embedded separators as nested) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (paths. The native implementation's formatter supplies root directory storage for a bounded) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (number of slots.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 7 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 7 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -142,7 +142,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (extent count separately from free-space fragmentation. A useful volume metric includes) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (largest free run, number of free runs and total free blocks. A map must describe actual) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (ownership, not guessed fill based on file size alone.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 8 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 8 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -156,7 +156,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 656 Td (durable metadata publication. Deletion retires directory references before reclaiming) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 643 Td (storage; link counts and free-slot reuse must stay consistent. Historical relocation) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (indicators are not a general-purpose write-ahead journal. No private journal is written.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 9 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 9 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -178,7 +178,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (provider preserves foreign superblock padding and uses the host's bounded byte-I/O helpers) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (on logical sectors of 512 bytes or larger. Independent BOOT, physical-media, test and) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 526 Td (release qualification remain separate.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 10 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 10 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -201,7 +201,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 539 Td (native sanity words. The root contains dot and dot-dot. Unallocated payload need not be) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 526 Td (erased by a filesystem format; secure erasure is a separate operation. The exact native) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 513 Td (profile should be negotiated through Common V2 rather than hardcoded in a consumer.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 11 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 11 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -217,7 +217,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (session. A read-only mount never attempts repair. Arbitrary damage is rejected. No private) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (record is stored anywhere on disk. Original UnixWare fsck does not promise general) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (link-count reconciliation.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 12 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 12 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -242,7 +242,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 513 Td (writes update modification/change time. Relocation preserves timestamps. Without a clock,) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 500 Td (existing timestamps are preserved; explicit metadata setters still accept representable) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 487 Td (timestamps.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 13 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 13 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -258,7 +258,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 630 Td (and freestanding binaries, relocation, Test Media, BOOT, kernel and packages require) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 617 Td (separate exact-source evidence. The repository README and qualification records establish) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 604 Td (current status.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 14 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 14 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -286,7 +286,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 448 Td (https://github.com/Infiltrator-Projects/Filesystems/blob/101026021d9088d80b7f0f472d9061f0e2) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 435 Td (c688a3/native/filesystems/bfs/module/bfs_module.c) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 422 Td (.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 15 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 15 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -305,7 +305,7 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 578 Td (Stable version 1.0.0 promotes the qualified v0.1.4 implementation without changes to) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 565 Td (provider C source, tests or pinned Common V2. Implementation is complete within the stated) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 552 Td (native scope. Separate runtime and physical qualification limits remain as recorded above.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 16 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 16 / 17) Tj ET
 
 %%Page
 0.06 0.15 0.23 rg 0 768 595 74 re f
@@ -338,4 +338,4 @@
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 390 Td (Creation/allocation reads: 22 / 18. The global gate still incurs heavy BUSY retries.) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 376 Td (No disk format or ABI change. GitHub qualification run 46211336733 passed.) Tj ET
 0.08 0.14 0.20 rg BT /F3 9 Tf 43 362 Td (Original UnixWare, physical power loss and actual UEFI execution remain unverified.) Tj ET
-0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.1.0 | Native BFS | 17 / 17) Tj ET
+0.2 0.3 0.4 rg BT /F1 9 Tf 43 32 Td (Version 1.0.0 | Native BFS | 17 / 17) Tj ET
