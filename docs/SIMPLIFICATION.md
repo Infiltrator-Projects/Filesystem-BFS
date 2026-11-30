@@ -1,10 +1,10 @@
-# BFS v1.1.0 simplification candidate
+# BFS v1.1.0 simplification and promotion history
 
-Stable base: v1.0.0, commit `73c980b59cacec6b017d2612db40e93679c985bb`. This work is on `development/1.1.0-simplification` only.
+Stable base: v1.0.0, commit `73c980b59cacec6b017d2612db40e93679c985bb`. The original candidate was developed on `development/1.1.0-simplification`; the promoted version is now published on main.
 
 ## Release discipline
 
-After the first stable release, development takes place on dedicated branches. Qualify the exact candidate through portable and aggressive native builds, freestanding ABI checks, sanitizers and independent bidirectional Linux interoperability. Keep the previous release immutable. The publication job runs exclusively on main; merging and changing the release version are separate promotion actions. Retain the existing qualification suite unchanged and add independent regressions for new mechanisms. The promotion commit updates VERSION and the packaged manual before the pull request is merged.
+At this historical checkpoint the simplification was developed on a dedicated branch. Qualify the exact candidate through portable and aggressive native builds, freestanding ABI checks, sanitizers and independent bidirectional Linux interoperability. Keep the previous release immutable. The publication job runs exclusively on main; merging and changing the release version are separate promotion actions. Retain the existing qualification suite unchanged and add independent regressions for new mechanisms. The promotion commit updates VERSION and the packaged manual before the pull request is merged.
 
 ## Mechanisms removed
 
