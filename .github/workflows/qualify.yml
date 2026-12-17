@@ -7,8 +7,15 @@ permissions:
   contents: read
 jobs:
   qualify:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, linux-native]
     steps:
+      - name: Prepare isolated Ubuntu build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y ca-certificates sudo git curl jq gh unzip zip xz-utils build-essential
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -33,8 +40,13 @@ jobs:
         run: |
           make clean
           make PROFILE=aggressive check
+    container:
+      image: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
   interoperability:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, linux-native]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -45,10 +57,23 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     needs: [qualify, interoperability]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, linux-native]
     permissions:
       contents: write
     steps:
+      - name: Prepare GitHub CLI in job workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v gh >/dev/null 2>&1; then
+            root="$(mktemp -d "$RUNNER_TEMP/release-gh.XXXXXX")"
+            (cd "$root" && apt-get download gh)
+            packages=("$root"/gh_*.deb)
+            test "${#packages[@]}" -eq 1
+            dpkg-deb -x "${packages[0]}" "$root"
+            "$root/usr/bin/gh" --version
+            echo "$root/usr/bin" >> "$GITHUB_PATH"
+          fi
       - uses: actions/checkout@v4
         with:
           submodules: recursive
