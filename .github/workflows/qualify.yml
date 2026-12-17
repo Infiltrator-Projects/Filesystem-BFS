@@ -9,20 +9,16 @@ jobs:
   qualify:
     runs-on: [self-hosted, Linux, X64, linux-native]
     steps:
-      - name: Prepare isolated Ubuntu build environment
-        shell: bash
-        run: |
-          set -euo pipefail
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y ca-certificates sudo git curl jq gh unzip zip xz-utils build-essential
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Build and qualify exact portable provider
         run: |
           cmp docs/BFS.pdf preview/Filesystem-BFS.pdf
-          command -v pdfinfo >/dev/null || (sudo apt-get update && sudo apt-get install -y poppler-utils)
+          for p in poppler-utils; do
+            status=$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null || true)
+            [[ "$status" == 'install ok installed' ]] || { echo "::error::Missing native prerequisite $p"; exit 1; }
+          done
           pdfinfo docs/BFS.pdf
           pdftotext docs/BFS.pdf /tmp/bfs-manual.txt
           grep -Fq "Version $(cat VERSION)" /tmp/bfs-manual.txt
@@ -40,11 +36,6 @@ jobs:
         run: |
           make clean
           make PROFILE=aggressive check
-    container:
-      image: ubuntu:24.04
-    defaults:
-      run:
-        shell: bash
   interoperability:
     runs-on: [self-hosted, Linux, X64, linux-native]
     timeout-minutes: 20
