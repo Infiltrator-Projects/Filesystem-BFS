@@ -17,7 +17,9 @@ Native SCO/UnixWare Boot File System Common V2 provider (not BeFS). The current 
 
 ## Stable implementation status
 
-**Implementation complete — stable baseline normalized to v1.0.0.** The previous v1.1.0 implementation is retained in full; the new v1.0.0 release requires exact-revision qualification. Historical v1.1.0 qualification evidence follows. The exact v0.1.4 implementation at `33b88d44fa71db6e427c967e2d1664bdd7a24e0e` passed [qualification and publication run 46208115552](https://github.com/Infiltrator-Projects/Filesystem-BFS/actions/runs/46208115552). The stable v1.0.0 promotion retains the same C source, tests and Common V2 dependency (`5be5da90488d748a2375b2a850236724e3b4ca76`). Publication requires the same automated gates at the new version.
+**Release numbering.** Both the native installer and the portable Debian package use the same `VERSION`. Version 1.1.1 supersedes both the 1.0.0 reset and the earlier 1.1.0 package without changing the provider code.
+
+Historical v1.1.0 qualification evidence follows. The exact v0.1.4 implementation at `33b88d44fa71db6e427c967e2d1664bdd7a24e0e` passed [qualification and publication run 46208115552](https://github.com/Infiltrator-Projects/Filesystem-BFS/actions/runs/46208115552). The stable v1.0.0 promotion retains the same C source, tests and Common V2 dependency (`5be5da90488d748a2375b2a850236724e3b4ca76`). Publication requires the same automated gates at the new version.
 
 Original SCO/UnixWare runtime round trips, physical power-loss/sector-tear endurance, sustained concurrency/fuzzing and consumer integration including actual BOOT/UEFI execution remain separate qualification activities. No claim is made that every interrupted multi-record mutation is recoverable by original fsck, or that in-place multi-sector overwrites are power-loss atomic. No additional native programming defect is identified in the accepted implementation scope.
 

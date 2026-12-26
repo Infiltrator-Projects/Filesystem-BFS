@@ -7,13 +7,15 @@ permissions:
   contents: read
 jobs:
   qualify:
-    runs-on: [self-hosted, Linux, X64, linux-native]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Build and qualify exact portable provider
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
           cmp docs/BFS.pdf preview/Filesystem-BFS.pdf
           for p in poppler-utils; do
             status=$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null || true)
@@ -37,7 +39,7 @@ jobs:
           make clean
           make PROFILE=aggressive check
   interoperability:
-    runs-on: [self-hosted, Linux, X64, linux-native]
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +50,7 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     needs: [qualify, interoperability]
-    runs-on: [self-hosted, Linux, X64, linux-native]
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -88,7 +90,12 @@ jobs:
           chmod +x "$run"
           "$run" --profile aggressive --build-only --output /tmp/bfs-native
           test -s "/tmp/bfs-native/infiltrator-filesystem-bfs_${version}_amd64.deb"
-          bash scripts/normalize-v1-release.sh
+          for deb in dist/*.deb /tmp/bfs-native/*.deb; do
+            test "$(dpkg-deb -f "$deb" Package)" = infiltrator-filesystem-bfs
+            test "$(dpkg-deb -f "$deb" Version)" = "$version"
+            test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+          done
+          bash scripts/check-release-version.sh
           if gh release view "v$version" >/dev/null 2>&1; then
             echo "Release exists; immutable assets retained."
             exit 0
