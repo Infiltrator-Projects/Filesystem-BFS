@@ -1748,10 +1748,7 @@ static const IfsFsGroupHeaderV2 *group(uint32_t id,uint32_t min,uint32_t max)
 __attribute__((used,section(".ifsmeta")))static const char identity[]="IFS-MODULE:bfs:common2";
 static const IfsFsModuleApiV2 api={
     .abi_version=IFS_FS_COMMON_ABI_V2,.structure_bytes=sizeof(IfsFsModuleApiV2),
-    .format_id="bfs",.runtime_profiles=IFS_FS_PROFILE_HOSTED|IFS_FS_PROFILE_FREESTANDING
-#ifdef IFS_BOOT_FIRMWARE
-        |IFS_FS_PROFILE_FREESTANDING|IFS_FS_PROFILE_FIRMWARE
-#endif
+    .format_id="bfs",.runtime_profiles = IFS_FS_PROFILE_HOSTED | IFS_FS_PROFILE_FREESTANDING | IFS_FS_PROFILE_FIRMWARE
         ,
     .group_mask=IFS_FS_GROUP_BIT(IFS_FS_GROUP_HANDLES)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_METADATA)|
                 IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME)|
