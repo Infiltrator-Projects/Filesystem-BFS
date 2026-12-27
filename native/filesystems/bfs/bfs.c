@@ -60,7 +60,7 @@ typedef struct {
 typedef struct { uint32_t ino,from,target,count,size,reserve; } Relocation;
 typedef struct {
     uint32_t files,executed,placements;
-    Relocation move[2u*MAXINO];
+    Relocation move[];
 } Plan;
 typedef struct OpenState {
     uintptr_t token;
@@ -1176,9 +1176,8 @@ static int plan_impl(void *v,const char *path,uint32_t policy,void **out)
     if(!path || (policy!=0u && policy!=10u))return IFS_FS_INVALID;
     if(s.plan || s.plan_generation==UINTPTR_MAX)return IFS_FS_BUSY;
     Node *nodes=s.h.allocate(s.h.context,(MAXINO+1u)*sizeof *nodes);
-    Plan *p=s.h.allocate(s.h.context,sizeof *p);uint8_t *map=NULL;
-    if(!nodes || !p){rc=IFS_FS_NO_MEMORY;goto done;}
-    zero(p,sizeof *p);
+    Plan *p=NULL;uint8_t *map=NULL;
+    if(!nodes){rc=IFS_FS_NO_MEMORY;goto done;}
     uint64_t free_count;
     rc=scan(&s.h,&s.g,nodes,&map,&free_count);if(rc!=IFS_FS_OK)goto done;
     uint32_t selected=0u;
@@ -1196,6 +1195,10 @@ static int plan_impl(void *v,const char *path,uint32_t policy,void **out)
         while(j && nodes[order[j-1u]].first>n->first){order[j]=order[j-1u];--j;}
         order[j]=ino;
     }
+    size_t slots=(size_t)nfiles*(policy && !selected?2u:1u);
+    p=s.h.allocate(s.h.context,sizeof(*p)+slots*sizeof(*p->move));
+    if(!p){rc=IFS_FS_NO_MEMORY;goto done;}
+    zero(p,sizeof *p);
     uint32_t cursor=s.g.data;
     if(policy && !selected) {
         /* Make a single reusable workspace on crowded media. The
