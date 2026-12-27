@@ -121,7 +121,14 @@ static void run(unsigned policy){
     assert(df->plan(v,"/",policy,&p)==0&&p);
     assert(df->execute(v,p,&moved)==0&&moved>0);
     assert(df->verify(v,p)==0);df->release_plan(v,p);
-    validate(v,pos,policy);assert(core->unmount(v)==0);
+    validate(v,pos,policy);
+    if(policy){
+        moved=1;p=NULL;
+        assert(df->plan(v,"/",policy,&p)==0&&p);
+        assert(df->execute(v,p,&moved)==0&&!moved);
+        assert(df->verify(v,p)==0);df->release_plan(v,p);
+    }
+    assert(core->unmount(v)==0);
     if(!policy){
         uint64_t start=(uint64_t)(le32(disk+B+8)+1)*B;
         for(unsigned i=0;i<N;i++)assert(pos[i]==start+i*PAY);

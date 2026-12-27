@@ -59,8 +59,8 @@ typedef struct {
  * target. A file already in the required position has from == target. */
 typedef struct { uint32_t ino,from,target,count,size,reserve; } Relocation;
 typedef struct {
-    uint32_t files,executed;
-    Relocation move[MAXINO];
+    uint32_t files,executed,placements;
+    Relocation move[2u*MAXINO];
 } Plan;
 typedef struct OpenState {
     uintptr_t token;
@@ -1197,15 +1197,64 @@ static int plan_impl(void *v,const char *path,uint32_t policy,void **out)
         order[j]=ino;
     }
     uint32_t cursor=s.g.data;
+    if(policy && !selected) {
+        /* Make a single reusable workspace on crowded media. The
+         * downward phase uses the original BFS resumable sanity words.
+         * Do not relocate the preallocated directory for file growth. */
+        uint64_t need=0;
+        int ready=1;
+        for(uint32_t i=0;i<nfiles;i++){
+            Node *n=&nodes[order[i]];
+            if(n->ino==ROOT)continue;
+            uint32_t gap=(blocks(n)+9u)/10u;
+            need+=gap;
+            if(!range_free(&s.g,map,n->last+1u,gap))ready=0;
+        }
+        if(need>free_count){rc=IFS_FS_NO_SPACE;goto done;}
+        if(ready)nfiles=0;
+        cursor=s.root.last+1u;
+        /* Compact holes when there is insufficient workspace to copy
+         * the entire set. Plan all movements before changing media. */
+        uint64_t occupied=(uint64_t)s.g.total-s.g.data-free_count;
+        if(free_count<occupied+need){
+            for(uint32_t i=0;i<nfiles;++i){
+                Node *n=&nodes[order[i]];
+                if(n->ino==ROOT)continue;
+                uint32_t count=blocks(n);
+                if(n->first<cursor){rc=IFS_FS_UNSUPPORTED;goto done;}
+                if(n->first!=cursor){
+                    range_set(map,n->first,count,0);
+                    if(!range_free(&s.g,map,cursor,count)){rc=IFS_FS_CORRUPT;goto done;}
+                    range_set(map,cursor,count,1);
+                    p->move[p->files++]=(Relocation){n->ino,n->first,cursor,count,n->size,0};
+                    n->first=cursor;n->last=cursor+count-1u;
+                }
+                cursor+=count;
+            }
+        }
+        p->placements=p->files;
+        /* Allocate larger runs first. Later steps can reuse space
+         * released by earlier completed moves, except their growth gaps. */
+        for(uint32_t i=1;i<nfiles;i++){
+            uint32_t id=order[i],j=i;
+            while(j && blocks(&nodes[order[j-1u]])<blocks(&nodes[id])){
+                order[j]=order[j-1u];--j;
+            }
+            order[j]=id;
+        }
+        cursor=s.root.last+1u;
+    }
     for(uint32_t i=0;i<nfiles;++i) {
         if(cancelled(&s.h)){rc=IFS_FS_BUSY;goto done;}
         Node *n=&nodes[order[i]];uint32_t count=blocks(n),target=n->first;
         uint32_t reserve=policy?(count+9u)/10u:0u;
         if(policy) {
-            target=find_run(&s.g,map,cursor,count+reserve);
+            if(!selected && n->ino==ROOT)continue;
+            if(range_free(&s.g,map,n->last+1u,reserve))target=n->first;
+            else target=find_run(&s.g,map,cursor,count+reserve);
             if(!target){rc=IFS_FS_NO_SPACE;goto done;}
             range_set(map,n->first,count,0);range_set(map,target,count+reserve,1);
-            cursor=target+count+reserve;
+            /* The search restarts at the data area after each release. */
         } else if(!selected) {
             target=cursor;
             if(target>n->first || count>s.g.total-target){rc=IFS_FS_CORRUPT;goto done;}
@@ -1280,7 +1329,7 @@ static int verify_impl(void *v,void *token)
     int rc=usable(v);if(rc!=IFS_FS_OK)return rc;
     Plan *p=getplan(v,token);if(!p || !p->executed)return IFS_FS_INVALID;
     const uint8_t *map=NULL;rc=load_map(&map);if(rc!=IFS_FS_OK)return rc;
-    for(uint32_t i=0;i<p->files;++i) {
+    for(uint32_t i=p->placements;i<p->files;++i) {
         const Relocation *e=&p->move[i];Node f;uint8_t raw[I];
         rc=node_read(&s.h,&s.g,e->ino,&f,raw);
         if(rc!=IFS_FS_OK)break;
