@@ -25,7 +25,7 @@ jobs:
           pdftotext docs/BFS.pdf /tmp/bfs-manual.txt
           grep -Fq "Version $(cat VERSION)" /tmp/bfs-manual.txt
           pdftoppm -r 72 -png -f 16 -l 16 docs/BFS.pdf /tmp/bfs-manual-page >/dev/null
-          grep -q '128 MiB' /tmp/bfs-manual.txt
+          grep -q '128 MB' /tmp/bfs-manual.txt
           make check
           truncate -s 2M build/foreign.img
           mkfs.bfs -N 64 build/foreign.img
