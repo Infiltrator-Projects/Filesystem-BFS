@@ -8,7 +8,7 @@
  * words. Ordinary metadata is synchronously published in native records.
  */
 #include <infiltratr/filesystem_module_v2.h>
-#include <infiltratr/filesystem_partition_provider_v2.h>
+#include "filesystem_partition_provider_v2.h"
 #include <infiltratr/filesystem_format_choices_v2.h>
 #include <infiltratr/filesystem_media_v2.h>
 #include <stdint.h>
