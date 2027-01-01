@@ -89,9 +89,9 @@ jobs:
           sed -e "s/@SOURCE@/$GITHUB_SHA/g" -e "s/@COMMON@/$common/g" -e "s/@SOURCE_HASH@/$source_hash/g" -e "s/@COMMON_HASH@/$common_hash/g" scripts/installer.in > "$run"
           chmod +x "$run"
           "$run" --profile aggressive --build-only --output /tmp/bfs-native
-          test -s "/tmp/bfs-native/infiltrator-filesystem-bfs_${version}_amd64.deb"
+          test -s "/tmp/bfs-native/filesystem-bfs_${version}_amd64.deb"
           for deb in dist/*.deb /tmp/bfs-native/*.deb; do
-            test "$(dpkg-deb -f "$deb" Package)" = infiltrator-filesystem-bfs
+            test "$(dpkg-deb -f "$deb" Package)" = filesystem-bfs
             test "$(dpkg-deb -f "$deb" Version)" = "$version"
             test "$(dpkg-deb -f "$deb" Architecture)" = amd64
           done
