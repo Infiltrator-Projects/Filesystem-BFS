@@ -55,7 +55,7 @@ Original SCO/UnixWare runtime round trips, physical power-loss/sector-tear endur
 - [Project philosophy](docs/PHILOSOPHY.md)
 - [Canonical Common V2](https://github.com/Infiltrator-Projects/Libraries)
 
-The provider source, operation masks and exact qualification workflow govern current capabilities. Historical material in the engineering manual is identified as such and does not override current-source status. The packaging script installs the PDF from `preview/Filesystem-BFS.pdf` and the provider at `/System/Filesystems/BFS.so`. Release assets remain immutable; implementation completion does not itself establish test or release qualification.
+The provider source, operation masks and exact qualification workflow govern current capabilities. Historical material in the engineering manual is identified as such and does not override current-source status. The packaging script installs the PDF from `preview/Filesystem-BFS.pdf` and the provider at `/System/Libraries/Filesystems/BFS.so`. Release assets remain immutable; implementation completion does not itself establish test or release qualification.
 
 Version 1.1.0 also implements two-stage growth relocation, adaptive inode geometry, native inode statistics, serialized append and validated incremental allocation accounting.
 
