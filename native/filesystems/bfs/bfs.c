@@ -1735,10 +1735,24 @@ static const IfsFsHandleAppendOpsV2 handles={.handles={
     .next_dir=next_directory,.close_dir=close_directory},
     .append_abi=IFS_FS_GROUP_ABI_V2,.append=append_file
 };
-static const IfsFsCoreOpsV2 core={
-    .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsCoreOpsV2),IFS_FS_GROUP_CORE,0,IFS_FS_CORE_ALL},
-    .probe=probe,.mount=mount,.unmount=unmount,.stat=stat,.directory_entry=list,
-    .read=read,.write=write,.create=create,.remove=remove_file,.rename=rename_file,.truncate=truncate_file};
+#include "filesystem_identity_v2.h"
+
+static int identify_format_v2(const IfsFsHostRuntimeV2 *h)
+{
+    uint8_t b[4];
+    int rc = ifs_id_read(h, 0u, b, sizeof b);
+    if (rc) return rc;
+    return ifs_id_le32(b) == 0x1badfaceu ? IFS_FS_OK : IFS_FS_NOT_FOUND;
+}
+
+static const IfsFsIdentityCoreV2 core={
+    {
+        .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsIdentityCoreV2),IFS_FS_GROUP_CORE,0,IFS_FS_CORE_ALL},
+        .probe=probe,.mount=mount,.unmount=unmount,.stat=stat,.directory_entry=list,
+        .read=read,.write=write,.create=create,.remove=remove_file,.rename=rename_file,.truncate=truncate_file
+    },
+    IFS_FS_IDENTITY_TAG_V2, identify_format_v2
+};
 static const IfsFsVolumeInodeOpsV2 volume={.names={
     .identity={.media={.volume={.header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsVolumeInodeOpsV2),IFS_FS_GROUP_VOLUME,0,
         IFS_FS_VOLUME_QUERY|IFS_FS_VOLUME_LABEL_GET|IFS_FS_VOLUME_LABEL_SET|
@@ -1790,7 +1804,7 @@ static const IfsFsGroupHeaderV2 *group(uint32_t id,uint32_t min,uint32_t max)
 {
     if(min>IFS_FS_GROUP_ABI_V2 || max<IFS_FS_GROUP_ABI_V2)return NULL;
     if(id==IFS_FS_GROUP_HANDLES)return &handles.handles.header;
-    if(id==IFS_FS_GROUP_CORE)return &core.header;
+    if(id==IFS_FS_GROUP_CORE)return &core.base.header;
     if(id==IFS_FS_GROUP_METADATA)return &metadata.header;
     if(id==IFS_FS_GROUP_VOLUME)return &volume.names.identity.media.volume.header;
     if(id==IFS_FS_GROUP_DEFRAG)return &defrag.header;
